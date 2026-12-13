@@ -76,9 +76,15 @@ extension MainView {
       case .daily:
         DailyView(
           selectedDate: $selectedDate, plannedTasks: tasksStore.tasks,
-          onOpenTasks: { selectedIcon = .tasks })
+          onOpenTasks: { selectedIcon = .tasks },
+          onOpenTask: { id in
+            standupTaskSelection = id
+            selectedIcon = .tasks
+          })
       case .tasks:
-        TasksView(store: tasksStore, onOpenSource: openTaskSource)
+        TasksView(
+          store: tasksStore, onOpenSource: openTaskSource,
+          selectedTaskId: $standupTaskSelection)
       case .weekly:
         WeeklyView()
       case .bug:

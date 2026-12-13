@@ -10,6 +10,7 @@ struct DailyView: View {
   @Binding var selectedDate: Date
   var plannedTasks: [DayflowTask] = []
   var onOpenTasks: () -> Void = {}
+  var onOpenTask: (String) -> Void = { _ in }
   @EnvironmentObject var categoryStore: CategoryStore
 
   @State var accessFlowStep: DailyAccessFlowStep = .intro
@@ -28,6 +29,7 @@ struct DailyView: View {
   @State var workflowHoveredDistractionId: String? = nil
   @State var workflowLoadTask: Task<Void, Never>? = nil
   @State var standupDraft: DailyStandupDraft = .default
+  @State var standupBoardError: String?
   @State var standupSourceDay: DailyStandupDayInfo? = nil
   @State var loadedStandupDraftDay: String? = nil
   @State var loadedStandupFallbackSourceDay: String? = nil

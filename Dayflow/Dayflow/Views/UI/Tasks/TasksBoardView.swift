@@ -164,6 +164,7 @@ struct TasksBoardView: View {
 struct TasksView: View {
   @ObservedObject var store: TasksStore
   var onOpenSource: (TaskSource) -> Void
+  @Binding var selectedTaskId: String?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -179,6 +180,23 @@ struct TasksView: View {
           .disabled(store.isLoading)
           .padding(.bottom, 16)
       }
+    }
+    .sheet(isPresented: Binding(
+      get: { selectedTaskId != nil },
+      set: { if !$0 { selectedTaskId = nil } }
+    )) {
+      VStack(alignment: .leading, spacing: 16) {
+        if let task = store.tasks.first(where: { $0.id == selectedTaskId }) {
+          TaskBoardCard(
+            task: task, isBusy: store.isMutating,
+            onMutation: store.mutate, onOpenSource: onOpenSource)
+        } else {
+          Text("This task is no longer on the board.")
+        }
+        Button("Done") { selectedTaskId = nil }
+      }
+      .padding(24)
+      .frame(width: 380)
     }
   }
 }

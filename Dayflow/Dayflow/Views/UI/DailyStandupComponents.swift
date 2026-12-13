@@ -35,7 +35,10 @@ struct DailyBulletCard: View {
   @Binding var items: [DailyBulletItem]
   @Binding var blockersTitle: String
   @Binding var blockersBody: String
+  @Binding var blockerItems: [DailyBulletItem]
   let scale: CGFloat
+  var onCommit: () -> Void = {}
+  var onOpenTask: (String) -> Void = { _ in }
   @State private var draggedItemID: UUID? = nil
   @State private var pendingScrollTargetID: UUID? = nil
   @FocusState private var focusedItemID: UUID?
@@ -123,6 +126,10 @@ struct DailyBulletCard: View {
     }
     .onDisappear {
       removeKeyMonitor()
+      onCommit()
+    }
+    .onChange(of: focusedItemID) { old, new in
+      if old != nil && old != new { onCommit() }
     }
   }
 
@@ -133,7 +140,8 @@ struct DailyBulletCard: View {
         DailyBlockersSection(
           scale: scale,
           title: $blockersTitle,
-          prompt: $blockersBody
+          items: $blockerItems,
+          onCommit: onCommit, onOpenTask: onOpenTask
         )
         .frame(height: proxy.size.height * 0.85, alignment: .topLeading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
@@ -142,7 +150,8 @@ struct DailyBulletCard: View {
       DailyBlockersSection(
         scale: scale,
         title: $blockersTitle,
-        prompt: $blockersBody
+        items: $blockerItems,
+        onCommit: onCommit, onOpenTask: onOpenTask
       )
     }
   }
@@ -173,12 +182,21 @@ struct DailyBulletCard: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .focused($focusedItemID, equals: itemID)
                 .onSubmit {
+                  onCommit()
                   addItem(after: itemID)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+              if let taskId = item.taskId {
+                DailyTaskIndicator(
+                  taskId: taskId, status: item.taskStatus,
+                  isHighlight: style == .highlights, scale: scale, onOpen: onOpenTask)
+              }
             }
             .id(itemID)
             .frame(minHeight: 22 * scale, alignment: .top)
+            .contextMenu {
+              Button("Remove item") { items.removeAll { $0.id == itemID } }
+            }
             .onDrop(
               of: ["public.text"],
               delegate: DailyListItemDropDelegate(
@@ -218,6 +236,7 @@ struct DailyBulletCard: View {
       set: { newValue in
         guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
         items[index].text = newValue
+        items[index].isUserEdited = true
       }
     )
   }
@@ -242,7 +261,7 @@ struct DailyBulletCard: View {
   }
 
   private func addItem(after itemID: UUID?) {
-    let newItem = DailyBulletItem(text: "")
+    let newItem = DailyBulletItem(text: "", isUserAdded: true)
     if let itemID, let index = items.firstIndex(where: { $0.id == itemID }) {
       items.insert(newItem, at: index + 1)
     } else {
@@ -337,7 +356,11 @@ struct DailyBlockersSection: View {
 
   let scale: CGFloat
   @Binding var title: String
-  @Binding var prompt: String
+  @Binding var items: [DailyBulletItem]
+  var onCommit: () -> Void = {}
+  var onOpenTask: (String) -> Void = { _ in }
+  @State private var draggedItemID: UUID?
+  @FocusState private var focusedItemID: UUID?
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8 * scale) {
@@ -346,22 +369,62 @@ struct DailyBlockersSection: View {
         .foregroundStyle(theme.isDark ? theme.textSecondary : StandupStyle.headingColor)
         .textFieldStyle(.plain)
 
-      HStack(alignment: .center, spacing: 8 * scale) {
-        DailyDragHandleIcon(scale: scale)
-          .frame(width: 18 * scale, height: 18 * scale)
-
-        TextField("Fill in any blockers you may have", text: $prompt, axis: .vertical)
-          .font(.custom("Figtree-Regular", size: 14 * scale))
-          .foregroundStyle(theme.textPrimary)
-          .textFieldStyle(.plain)
-          .lineLimit(1...4)
-          .multilineTextAlignment(.leading)
-          .frame(maxWidth: .infinity, alignment: .leading)
+      ScrollView(.vertical) {
+        VStack(alignment: .leading, spacing: 8 * scale) {
+          ForEach(items) { item in
+            HStack(alignment: .top, spacing: 8 * scale) {
+              DailyDragHandleIcon(scale: scale)
+                .frame(width: 18 * scale, height: 18 * scale)
+                .onDrag {
+                  draggedItemID = item.id
+                  return NSItemProvider(object: item.id.uuidString as NSString)
+                }
+              TextField("Fill in any blockers you may have", text: Binding(
+                get: { items.first(where: { $0.id == item.id })?.text ?? "" },
+                set: { text in
+                  guard let index = items.firstIndex(where: { $0.id == item.id }) else { return }
+                  items[index].text = text
+                  items[index].isUserEdited = true
+                  if items[index].taskId == nil { items[index].isUserAdded = true }
+                }
+              ), axis: .vertical)
+              .font(.custom("Figtree-Regular", size: 14 * scale))
+              .foregroundStyle(theme.textPrimary)
+              .textFieldStyle(.plain)
+              .lineLimit(1...4)
+              .focused($focusedItemID, equals: item.id)
+              .onSubmit(onCommit)
+              .frame(maxWidth: .infinity, alignment: .leading)
+              if let taskId = item.taskId {
+                DailyTaskIndicator(
+                  taskId: taskId, status: item.taskStatus,
+                  scale: scale, onOpen: onOpenTask)
+              }
+            }
+            .contextMenu {
+              Button("Remove item") { items.removeAll { $0.id == item.id } }
+            }
+            .onDrop(of: ["public.text"], delegate: DailyListItemDropDelegate(
+              targetItemID: item.id, items: $items, draggedItemID: $draggedItemID))
+          }
+        }
       }
+      .frame(height: min(CGFloat(items.count) * 56, 112) * scale)
+      Button {
+        let item = DailyBulletItem(text: "", isUserAdded: true)
+        items.append(item)
+        focusedItemID = item.id
+      } label: {
+        Label("Add blocker", systemImage: "plus")
+          .font(.custom("Figtree-Regular", size: 13 * scale))
+          .foregroundStyle(theme.textSecondary)
+      }
+      .buttonStyle(.plain)
     }
     .padding(.leading, 26 * scale)
     .padding(.trailing, 26 * scale)
     .padding(.top, 14 * scale)
+    .padding(.bottom, 16 * scale)
     .frame(
       maxWidth: .infinity, minHeight: 94 * scale,
       maxHeight: stylePreviewAfter ? .infinity : nil, alignment: .topLeading
@@ -371,6 +434,39 @@ struct DailyBlockersSection: View {
       Rectangle()
         .stroke(theme.standupBlockersBorder, lineWidth: max(0.7, 1 * scale))
     }
+    .onChange(of: focusedItemID) { old, new in
+      if old != nil && old != new { onCommit() }
+    }
+    .onDisappear(perform: onCommit)
+  }
+}
+
+struct DailyTaskIndicator: View {
+  @Environment(\.dayflowTheme) private var theme
+  let taskId: String
+  var status: TaskStatus?
+  var isHighlight = false
+  let scale: CGFloat
+  var onOpen: (String) -> Void
+
+  private var symbol: String {
+    if isHighlight || status == .done { return "checkmark.circle" }
+    if status == .waiting { return "clock" }
+    if status == .inProgress { return "circle.lefthalf.filled" }
+    return "circle"
+  }
+
+  var body: some View {
+    Button { onOpen(taskId) } label: {
+      Image(systemName: symbol)
+        .font(.system(size: 12 * scale))
+        .foregroundStyle(theme.textSecondary)
+        .frame(width: 22 * scale, height: 22 * scale)
+        .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
+    .help("Open task in Tasks: \(status?.displayName ?? "Linked")")
+    .accessibilityLabel("Open linked task, \(status?.displayName ?? "Linked")")
   }
 }
 

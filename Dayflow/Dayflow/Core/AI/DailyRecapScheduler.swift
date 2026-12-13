@@ -93,9 +93,28 @@ final class DailyRecapScheduler: @unchecked Sendable {
       return
     }
 
+    let board: DailyStandupBoardSnapshot
+    do {
+      board = try StorageManager.shared.fetchStandupBoard(day: targetDay)
+    } catch {
+      print("[Daily] Could not read standup board: \(error.localizedDescription)")
+      return
+    }
+    let boardStart = DailyStandupBoardMapper.sourceDay(before: currentDay.startOfDay)
+    let boardSource = (
+      dayString: DateFormatter.yyyyMMdd.string(from: boardStart),
+      startOfDay: boardStart, endOfDay: currentDay.startOfDay)
+    let boardFallback = DailyStandupDraft(
+      highlightsTitle: "Yesterday's highlights", highlights: [],
+      tasksTitle: "Today's tasks", tasks: [], blockersTitle: "Blockers", blockersBody: "",
+      generation: DailyStandupGenerationMetadata(
+        provider: .none, runtime: "tasks_board", sourceDay: boardSource.dayString))
+    let boardDraft = DailyStandupBoardMapper.map(
+      board: board, targetStart: currentDay.startOfDay, targetDay: targetDay, fallback: boardFallback)
+    let hasBoardContent = boardDraft.hasGeneratedContent
     let minimumActivityMinutes = 180
     guard
-      let sourceDay = recapSourceDay(
+      let sourceDay = hasBoardContent ? boardSource : recapSourceDay(
         before: currentDay.startOfDay,
         targetDayString: targetDay,
         minimumActivityMinutes: minimumActivityMinutes
@@ -122,6 +141,9 @@ final class DailyRecapScheduler: @unchecked Sendable {
     ]
 
     guard selectedProvider.canGenerate else {
+      if hasBoardContent, let payload = boardDraft.encodedJSONString() {
+        StorageManager.shared.saveDailyStandup(forDay: targetDay, payloadJSON: payload)
+      }
       AnalyticsService.shared.capture(
         "daily_auto_generation_check_skipped",
         providerProps.merging(
@@ -137,6 +159,9 @@ final class DailyRecapScheduler: @unchecked Sendable {
     }
 
     guard providerAvailability.isAvailable else {
+      if hasBoardContent, let payload = boardDraft.encodedJSONString() {
+        StorageManager.shared.saveDailyStandup(forDay: targetDay, payloadJSON: payload)
+      }
       AnalyticsService.shared.capture(
         "daily_auto_generation_check_skipped",
         providerProps.merging(
@@ -229,7 +254,8 @@ final class DailyRecapScheduler: @unchecked Sendable {
         priorEntries: priorEntries,
         highlightsTitle: "Yesterday's highlights",
         tasksTitle: "Today's tasks",
-        blockersTitle: "Blockers"
+        blockersTitle: "Blockers",
+        board: board
       )
       let draft = try await DailyRecapGenerator.shared.generate(context: context)
       guard let payloadJSON = draft.encodedJSONString() else {

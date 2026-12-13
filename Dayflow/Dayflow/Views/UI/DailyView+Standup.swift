@@ -160,6 +160,11 @@ extension DailyView {
     titles: DailyStandupSectionTitles
   ) -> some View {
     VStack(alignment: .leading, spacing: 8 * scale) {
+      if let standupBoardError {
+        Label(standupBoardError, systemImage: "exclamationmark.triangle")
+          .font(.custom("Figtree-Regular", size: 13 * scale))
+          .foregroundStyle(theme.textPrimary)
+      }
       if stylePreviewAfter {
         HStack(alignment: .center, spacing: 12 * scale) {
           Text(heading)
@@ -184,19 +189,21 @@ extension DailyView {
             style: .highlights,
             seamMode: .standalone,
             title: titles.highlights,
-            items: $standupDraft.highlights,
+            items: standupItemsBinding(highlights: true),
             blockersTitle: $standupDraft.blockersTitle,
             blockersBody: $standupDraft.blockersBody,
-            scale: scale
+            blockerItems: standupBlockersBinding,
+            scale: scale, onCommit: commitStandupBullets, onOpenTask: onOpenTask
           )
           DailyBulletCard(
             style: .tasks,
             seamMode: .standalone,
             title: titles.tasks,
-            items: $standupDraft.tasks,
+            items: standupItemsBinding(highlights: false),
             blockersTitle: $standupDraft.blockersTitle,
             blockersBody: $standupDraft.blockersBody,
-            scale: scale
+            blockerItems: standupBlockersBinding,
+            scale: scale, onCommit: commitStandupBullets, onOpenTask: onOpenTask
           )
         }
       } else {
@@ -208,10 +215,11 @@ extension DailyView {
             style: .highlights,
             seamMode: .joinedLeading,
             title: titles.highlights,
-            items: $standupDraft.highlights,
+            items: standupItemsBinding(highlights: true),
             blockersTitle: $standupDraft.blockersTitle,
             blockersBody: $standupDraft.blockersBody,
-            scale: scale
+            blockerItems: standupBlockersBinding,
+            scale: scale, onCommit: commitStandupBullets, onOpenTask: onOpenTask
           )
           .frame(width: cardWidth)
 
@@ -219,10 +227,11 @@ extension DailyView {
             style: .tasks,
             seamMode: .joinedTrailing,
             title: titles.tasks,
-            items: $standupDraft.tasks,
+            items: standupItemsBinding(highlights: false),
             blockersTitle: $standupDraft.blockersTitle,
             blockersBody: $standupDraft.blockersBody,
-            scale: scale
+            blockerItems: standupBlockersBinding,
+            scale: scale, onCommit: commitStandupBullets, onOpenTask: onOpenTask
           )
           .frame(width: cardWidth)
         }
@@ -230,6 +239,7 @@ extension DailyView {
     }
   }
   func copyStandupUpdateToClipboard() {
+    commitStandupBullets()
     let clipboardText = standupClipboardText(for: selectedDate)
     let pasteboard = NSPasteboard.general
     pasteboard.clearContents()
@@ -263,6 +273,7 @@ extension DailyView {
   }
   func regenerateStandupFromTimeline() {
     guard standupRegenerateState != .regenerating else { return }
+    commitStandupBullets()
     let regenerateRunId = UUID().uuidString
 
     let targetDay = workflowDayInfo(for: selectedDate)
@@ -270,9 +281,8 @@ extension DailyView {
     let selectedProvider = dailyRecapProvider
     let usesDayflowInputs = selectedProvider.usesDayflowInputs
 
-    guard selectedProvider.canGenerate else {
-      standupDraft = .noProviderSelected
-      standupRegenerateState = .idle
+    guard selectedProvider.canGenerate && selectedProviderAvailability.isAvailable else {
+      regenerateBoardOnly()
       return
     }
     let providerProps: [String: Any] = [
@@ -281,21 +291,7 @@ extension DailyView {
       "daily_runtime": selectedProvider.runtimeLabel,
       "daily_model_or_tool": selectedProvider.modelOrTool as Any,
     ]
-    guard let sourceDayInfo = standupSourceDay ?? resolveStandupSourceDay(for: targetDay) else {
-      standupRegenerateState = .noData
-      AnalyticsService.shared.capture(
-        "daily_generation_failed",
-        providerProps.merging(
-          [
-            "timeline_day": storageDayString,
-            "source": "regenerate_button",
-            "reason": "not_enough_recent_activity",
-          ],
-          uniquingKeysWith: { _, new in new }
-        ))
-      scheduleStandupRegenerateReset()
-      return
-    }
+    let sourceDayInfo = boardSourceDay(for: targetDay)
 
     let dayString = sourceDayInfo.dayString
     let dayStartTs = Int(sourceDayInfo.startOfDay.timeIntervalSince1970)
@@ -328,25 +324,10 @@ extension DailyView {
       let cards = StorageManager.shared.fetchTimelineCards(forDay: dayString)
       guard !cards.isEmpty else {
         guard !Task.isCancelled else { return }
-        print(
-          "[Daily] Regenerate failed run_id=\(regenerateRunId) day=\(dayString) reason=no_cards")
         await MainActor.run {
-          AnalyticsService.shared.capture(
-            "daily_generation_failed",
-            providerProps.merging(
-              [
-                "timeline_day": storageDayString,
-                "source": "regenerate_button",
-                "reason": "no_cards",
-              ],
-              uniquingKeysWith: { _, new in new }
-            ))
-
           guard isStillViewingWorkflowDay(storageDayString) else { return }
-
-          standupRegenerateState = .noData
           standupRegenerateTask = nil
-          scheduleStandupRegenerateReset()
+          regenerateBoardOnly()
         }
         return
       }
@@ -406,9 +387,15 @@ extension DailyView {
           priorEntries: priorEntries,
           highlightsTitle: currentHighlightsTitle,
           tasksTitle: currentTasksTitle,
-          blockersTitle: currentBlockersTitle
+          blockersTitle: currentBlockersTitle,
+          board: try StorageManager.shared.fetchStandupBoard(day: storageDayString)
         )
-        let regeneratedDraft = try await DailyRecapGenerator.shared.generate(context: context)
+        let generated = try await DailyRecapGenerator.shared.generate(context: context)
+        guard !Task.isCancelled else { return }
+        let regeneratedDraft = await MainActor.run {
+          isStillViewingWorkflowDay(storageDayString)
+            ? DailyStandupBoardMapper.sync(standupDraft, with: generated) : generated
+        }
 
         guard let payloadJSON = regeneratedDraft.encodedJSONString() else {
           guard !Task.isCancelled else { return }
@@ -485,6 +472,7 @@ extension DailyView {
           guard shouldApplyVisibleResult else { return }
 
           standupDraft = regeneratedDraft
+          standupBoardError = nil
           loadedStandupDraftDay = storageDayString
           loadedStandupFallbackSourceDay = sourceDayInfo.dayString
           standupSourceDay = sourceDayInfo
@@ -517,6 +505,7 @@ extension DailyView {
           guard isStillViewingWorkflowDay(storageDayString) else { return }
 
           standupRegenerateState = .idle
+          standupBoardError = "Could not regenerate standup: \(error.localizedDescription)"
           standupRegenerateTask = nil
         }
       }
@@ -524,7 +513,7 @@ extension DailyView {
   }
   func standupClipboardText(for date: Date) -> String {
     let targetDay = workflowDayInfo(for: date)
-    let sourceDay = resolveStandupSourceDay(for: targetDay)
+    let sourceDay = standupSourceDay ?? boardSourceDay(for: targetDay)
     let titles = standupSectionTitles(for: date, sourceDay: sourceDay)
     let yesterdayItems = sanitizedStandupItems(standupDraft.highlights)
     let todayItems = sanitizedStandupItems(standupDraft.tasks)
@@ -604,18 +593,6 @@ extension DailyView {
     let entry = StorageManager.shared.fetchDailyStandup(forDay: storageDayString)
     hasPersistedStandupEntry = entry != nil
 
-    if dailyRecapProvider == .none, entry == nil {
-      guard !isSameDraftDay || !isSameFallbackSourceDay || standupDraft != .noProviderSelected
-      else {
-        return
-      }
-
-      loadedStandupDraftDay = storageDayString
-      loadedStandupFallbackSourceDay = fallbackSourceDayString
-      standupDraft = .noProviderSelected
-      return
-    }
-
     if entry != nil {
       guard !isSameDraftDay else { return }
     } else {
@@ -630,6 +607,7 @@ extension DailyView {
       var decoded = try? JSONDecoder().decode(DailyStandupDraft.self, from: data)
     else {
       standupDraft = placeholderStandupDraft(sourceDay: sourceDay)
+      syncStandupFromBoard()
       return
     }
 
@@ -637,6 +615,8 @@ extension DailyView {
       decoded.generation = .legacyDayflow
     }
     standupDraft = decoded
+    standupDraft.prepareBlockers()
+    syncStandupFromBoard()
   }
   func scheduleStandupDraftSave() {
     guard let dayString = loadedStandupDraftDay else { return }
@@ -675,7 +655,10 @@ extension DailyView {
   }
   func placeholderStandupDraft(sourceDay: DailyStandupDayInfo?) -> DailyStandupDraft {
     if dailyRecapProvider == .none {
-      return .noProviderSelected
+      return DailyStandupDraft(
+        highlightsTitle: "Yesterday's highlights", highlights: [],
+        tasksTitle: "Today's tasks", tasks: [],
+        blockersTitle: "Blockers", blockersBody: "")
     }
 
     if sourceDay == nil {
@@ -724,6 +707,117 @@ extension DailyView {
       tasks: standupTasksTitle(for: targetDay),
       blockers: String(localized: "Blockers")
     )
+  }
+  func boardSourceDay(for target: DailyStandupDayInfo) -> DailyStandupDayInfo {
+    let source = DailyStandupBoardMapper.sourceDay(before: target.startOfDay)
+    return DailyStandupDayInfo(
+      dayString: DateFormatter.yyyyMMdd.string(from: source),
+      startOfDay: source, endOfDay: target.startOfDay)
+  }
+
+  func standupItemsBinding(highlights: Bool) -> Binding<[DailyBulletItem]> {
+    Binding(
+      get: { highlights ? standupDraft.highlights : standupDraft.tasks },
+      set: { items in
+        let previous = standupDraft
+        if highlights { standupDraft.highlights = items }
+        else { standupDraft.tasks = items }
+        standupDraft.rememberDeletions(from: previous)
+      })
+  }
+
+  var standupBlockersBinding: Binding<[DailyBulletItem]> {
+    Binding(
+      get: { standupDraft.blockers ?? [] },
+      set: { items in
+        let previous = standupDraft
+        standupDraft.blockers = items
+        standupDraft.updateBlockersBody()
+        standupDraft.rememberDeletions(from: previous)
+      })
+  }
+
+  func commitStandupBullets() {
+    guard let day = loadedStandupDraftDay else { return }
+    do {
+      let linked = try StorageManager.shared.linkStandupTasks(standupDraft, day: day)
+      if linked != standupDraft {
+        standupDraft = linked
+        NotificationCenter.default.post(name: .tasksUpdated, object: nil)
+      }
+      standupBoardError = nil
+      persistStandupNow()
+    } catch {
+      standupBoardError = "Could not save standup tasks: \(error.localizedDescription)"
+    }
+  }
+
+  func persistStandupNow() {
+    guard let day = loadedStandupDraftDay, let payload = standupDraft.encodedJSONString() else { return }
+    standupDraftSaveTask?.cancel()
+    StorageManager.shared.saveDailyStandup(forDay: day, payloadJSON: payload)
+    hasPersistedStandupEntry = true
+  }
+
+  @discardableResult
+  func syncStandupFromBoard() -> Bool {
+    let target = workflowDayInfo(for: selectedDate)
+    guard loadedStandupDraftDay == target.dayString else { return false }
+    do {
+      let board = try StorageManager.shared.fetchStandupBoard(day: target.dayString)
+      var fallback = standupDraft
+      fallback.highlights = fallback.timelineFallback?.highlights
+        ?? fallback.highlights.filter { $0.taskId == nil && $0.isUserAdded != true }
+      fallback.tasks = fallback.timelineFallback?.tasks
+        ?? fallback.tasks.filter { $0.taskId == nil && $0.isUserAdded != true }
+      fallback.blockersBody = fallback.timelineFallback?.blockersBody
+        ?? (fallback.blockers?.filter { $0.taskId == nil && $0.isUserAdded != true }
+          .map(\.text).joined(separator: "\n") ?? fallback.blockersBody)
+      var projection = DailyStandupBoardMapper.map(
+        board: board, targetStart: target.startOfDay, targetDay: target.dayString, fallback: fallback)
+      if projection.generation == nil && projection.hasGeneratedContent {
+        projection.generation = DailyStandupGenerationMetadata(
+          provider: .none, runtime: "tasks_board", sourceDay: boardSourceDay(for: target).dayString)
+      }
+      standupDraft = DailyStandupBoardMapper.sync(standupDraft, with: projection)
+      // Protected text still reflects the current task status in its indicator.
+      for index in standupDraft.highlights.indices {
+        if let task = board.tasks.first(where: { $0.id == standupDraft.highlights[index].taskId }) {
+          standupDraft.highlights[index].taskStatus = task.status
+        }
+      }
+      for index in standupDraft.tasks.indices {
+        if let task = board.tasks.first(where: { $0.id == standupDraft.tasks[index].taskId }) {
+          standupDraft.tasks[index].taskStatus = task.status
+        }
+      }
+      if var blockers = standupDraft.blockers {
+        for index in blockers.indices {
+          if let task = board.tasks.first(where: { $0.id == blockers[index].taskId }) {
+            blockers[index].taskStatus = task.status
+          }
+        }
+        standupDraft.blockers = blockers
+      }
+      standupSourceDay = boardSourceDay(for: target)
+      standupBoardError = nil
+      return true
+    } catch {
+      standupBoardError = "Could not refresh standup tasks: \(error.localizedDescription)"
+      return false
+    }
+  }
+
+  func regenerateBoardOnly() {
+    guard syncStandupFromBoard() else {
+      standupRegenerateState = .idle
+      return
+    }
+    standupDraft.generation = DailyStandupGenerationMetadata(
+      provider: .none, runtime: "tasks_board", sourceDay: standupSourceDay?.dayString)
+    persistStandupNow()
+    standupRegenerateState = .regenerated
+    scheduleStandupRegenerateReset()
   }
   func standupSectionHeading(for date: Date) -> String {
     String(localized: "Standup for \(dailyDateTitle(for: date))")

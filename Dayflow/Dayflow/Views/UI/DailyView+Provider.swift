@@ -19,17 +19,16 @@ extension DailyView {
       )
   }
   var canRegenerateStandup: Bool {
-    dailyRecapProvider.canGenerate
-      && selectedProviderAvailability.isAvailable
-      && standupRegenerateState != .regenerating
+    standupRegenerateState != .regenerating
   }
   var regenerateButtonHelpText: String {
     if !dailyRecapProvider.canGenerate {
-      return DailyStandupPlaceholder.noProviderSelectedMessage
+      return String(localized: "Rebuild the standup from your Tasks board.")
     }
 
     if !selectedProviderAvailability.isAvailable {
-      return selectedProviderAvailability.detail
+      return String(localized: "Rebuild from your Tasks board. Timeline highlights are unavailable.")
+        + " " + selectedProviderAvailability.detail
     }
 
     return String(localized: "Regenerate standup highlights")

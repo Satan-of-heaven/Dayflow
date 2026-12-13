@@ -69,6 +69,7 @@ private let taskFields: [String: String] = [
   "source_activity_ids": "sourceActivityIds", "source_meeting_ids": "sourceMeetingIds",
   "source_quote": "sourceQuote", "completion_activity_ids": "completionActivityIds",
   "completion_reason": "completionReason", "created_by": "createdBy", "updated_by": "updatedBy",
+  "completed_at": "completedAt",
   "user_locked": "userLocked", "created_at": "createdAt", "updated_at": "updatedAt",
   "external_calendar_event_id": "externalCalendarEventId",
   "reminder_generation": "reminderGeneration",
@@ -78,10 +79,11 @@ private let taskFields: [String: String] = [
 private let taskDateFields = [
   "dueDate", "plannedStart", "plannedEnd", "createdAt", "updatedAt",
   "plannedReminderScheduledAt", "morningReminderScheduledAt",
+  "completedAt",
 ]
 private let taskNullableFields = [
   "due_date", "planned_day", "planned_start", "planned_end", "estimated_minutes",
-  "source_quote", "completion_reason", "external_calendar_event_id",
+  "source_quote", "completion_reason", "completed_at", "external_calendar_event_id",
 ]
 
 struct StoredTask {

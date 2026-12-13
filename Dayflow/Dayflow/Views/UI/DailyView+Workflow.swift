@@ -77,6 +77,12 @@ extension DailyView {
     .onChange(of: standupDraft) { _, _ in
       scheduleStandupDraftSave()
     }
+    .onChange(of: plannedTasks) { _, _ in
+      syncStandupFromBoard()
+    }
+    .onReceive(NotificationCenter.default.publisher(for: .dailyCheckInsUpdated)) { _ in
+      syncStandupFromBoard()
+    }
     .onReceive(NotificationCenter.default.publisher(for: .timelineDataUpdated)) { notification in
       guard let dayString = notification.userInfo?["dayString"] as? String else {
         return
@@ -336,6 +342,7 @@ extension DailyView {
     let newWorkflowDay = workflowDayString(for: newDate)
 
     if oldWorkflowDay != newWorkflowDay {
+      commitStandupBullets()
       cancelStandupRegeneration()
     }
 

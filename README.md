@@ -33,6 +33,24 @@ Dayflow turns raw screen activity into a chronological timeline of what you actu
 
 See a GitHub-style activity grid of your day, plus yesterday's highlights, today's priorities, and blockers, so you can walk into standup with the update already written.
 
+The standup is the shareable write-up of your **Tasks** board. Highlights start with
+tasks completed yesterday (the timeline day starts at 04:00), including a short
+completion-evidence phrase; timeline-generated highlights complement them without
+repeating the same work. Today's tasks come from the morning plan's focus tasks,
+or from the board's planned/Today tasks when no morning plan exists, up to five.
+Waiting tasks supply blockers and their notes. Timeline next steps and blockers
+remain fallbacks when the board has no matching items.
+
+Linked bullets have a small status indicator that opens their task in **Tasks**.
+Editing standup text never rewrites a linked task. New bullets you type in today's
+tasks or blockers become pinned, user-created Today or Waiting tasks when you
+finish editing (or copy/regenerate); matching open titles are reused. Manually
+added highlights stay text only, and removing a bullet never deletes its task.
+Board refreshes preserve edited text, manual bullets, deletions, and ordering.
+**Regenerate** rebuilds the board/timeline projection without discarding manual
+bullets. Copy remains plain text, and a board-only standup works without an AI provider.
+Older saved drafts retain their text and gain optional link metadata only as needed.
+
 The Daily recap provider picker also supports **GitHub Copilot** and **Custom endpoint**.
 Copilot uses the installed, signed-in Copilot CLI and the model selected in Settings.
 Custom endpoint reuses Settings' OpenAI-compatible endpoint, model, API style, temperature
@@ -139,7 +157,7 @@ Dayflow runs quietly on your Mac and builds a useful record of your day from you
 | --- | --- | --- |
 | Automatic timeline | Dayflow captures lightweight screen chunks, analyzes them with your chosen AI provider, and turns the day into activity cards. | You get an accurate work journal without starting timers or writing notes. |
 | Context-aware summaries | It looks at what you were actually doing on screen, not just which app was active. | Cursor, Chrome, YouTube, or Slack become meaningful work context instead of vague app usage. |
-| Daily standup | Dayflow pulls yesterday's highlights, today's tasks, and blockers from your timeline. | You can write updates in minutes and stop relying on memory. |
+| Daily standup | Dayflow turns completed, focused, and waiting board tasks into a standup, complemented by timeline highlights. | Edit the write-up and copy a plain-text update without relying on memory. |
 | Chat with your work journal | Ask natural-language questions about your timeline and recent activity. | You can recover details, explain where time went, and turn raw activity into useful answers. |
 | Weekly review | It aggregates your timeline into focus patterns, categories, app usage, and interaction graphs. | You can see where the week actually went and spot the habits that helped or hurt. |
 | Distraction tracking | Dayflow identifies distracting sessions and shows them alongside focused work. | You can catch drift early without manually labeling every break. |

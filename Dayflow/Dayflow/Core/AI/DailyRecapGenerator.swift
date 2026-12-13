@@ -9,6 +9,7 @@ struct DailyRecapGenerationContext: Sendable {
   let highlightsTitle: String
   let tasksTitle: String
   let blockersTitle: String
+  var board: DailyStandupBoardSnapshot? = nil
 }
 
 struct DailyRecapProviderAvailability: Equatable, Sendable {
@@ -308,6 +309,45 @@ final class DailyRecapGenerator {
   }
 
   func generate(
+    context: DailyRecapGenerationContext, provider: DailyRecapProvider? = nil
+  ) async throws -> DailyStandupDraft {
+    guard let board = context.board else {
+      return try await generateTimeline(context: context, provider: provider)
+    }
+    let selected = provider ?? selectedProvider()
+    var fallback = DailyStandupDraft(
+      highlightsTitle: context.highlightsTitle, highlights: [],
+      tasksTitle: context.tasksTitle, tasks: [],
+      blockersTitle: context.blockersTitle, blockersBody: "",
+      generation: DailyStandupGenerationMetadata(
+        provider: .none, runtime: "tasks_board", sourceDay: context.sourceDayString))
+    if selected.canGenerate && !context.cards.isEmpty {
+      do {
+        fallback = try await generateTimeline(context: context, provider: selected)
+      } catch {
+        guard !Task.isCancelled else { throw error }
+        print("[Daily] Timeline complement failed: \(error.localizedDescription). Keeping board standup.")
+        // A board-only result is useful, but an empty board must not conceal a provider failure.
+        let projection = try boardDraft(board, context: context, fallback: fallback)
+        guard projection.highlights.isEmpty && projection.tasks.isEmpty
+          && (projection.blockers ?? []).isEmpty else { return projection }
+        throw error
+      }
+    }
+    return try boardDraft(board, context: context, fallback: fallback)
+  }
+
+  private func boardDraft(
+    _ board: DailyStandupBoardSnapshot, context: DailyRecapGenerationContext,
+    fallback: DailyStandupDraft
+  ) throws -> DailyStandupDraft {
+    let date = try TaskValidation.dayDate(context.targetDayString)
+    let targetStart = Calendar.current.date(bySettingHour: 4, minute: 0, second: 0, of: date) ?? date
+    return DailyStandupBoardMapper.map(
+      board: board, targetStart: targetStart, targetDay: context.targetDayString, fallback: fallback)
+  }
+
+  private func generateTimeline(
     context: DailyRecapGenerationContext, provider: DailyRecapProvider? = nil
   ) async throws -> DailyStandupDraft {
     guard !context.cards.isEmpty else {

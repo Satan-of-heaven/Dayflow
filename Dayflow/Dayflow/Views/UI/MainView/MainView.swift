@@ -20,6 +20,7 @@ struct MainView: View {
   @Environment(\.stylePreviewAfter) var stylePreviewAfter
   @State var selectedIcon: SidebarIcon = .timeline
   @StateObject var tasksStore = TasksStore()
+  @State var standupTaskSelection: String?
   @State var taskMeetingSelection: TaskMeetingSelection?
   @State var taskSourceError: String?
   // Flow's web view outlives a switch to another tab by `flowKeepAlive`, so a

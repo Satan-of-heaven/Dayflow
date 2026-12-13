@@ -68,6 +68,11 @@ enum TaskOperations {
     case "task_dismiss": task.status = .dismissed
     default: break
     }
+    if task.status == .done && previous.status != .done {
+      task.completedAt = now
+    } else if task.status != .done {
+      task.completedAt = nil
+    }
     if actor == "user", task.status != previous.status { task.userLocked = true }
     try TaskValidation.validate(task, calendar: calendar)
     if task.status != .today && task.status != .inProgress,
@@ -93,7 +98,7 @@ enum TaskOperations {
     if actor == "agent", duplicates.contains(where: { $0.status == .dismissed }) {
       throw TaskValidation.error("dismissed_duplicate", "A matching task was dismissed; it cannot be recreated.")
     }
-    if creating, let duplicate = duplicates.first {
+    if creating, let duplicate = duplicates.first(where: { actor != "user" || $0.status.isActive }) {
       return [
         "task": try duplicate.toolDictionary(),
         "likely_duplicates": try duplicates.map { try $0.toolDictionary() },

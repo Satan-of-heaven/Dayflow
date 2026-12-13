@@ -103,7 +103,7 @@ enum DailyRecapProvider: String, Codable, CaseIterable, Sendable {
     case .copilot, .custom:
       return modelOrTool.map { "\(displayName) · \($0)" } ?? displayName
     case .none:
-      return String(localized: "No provider selected (Daily off)")
+      return String(localized: "No provider selected (board only)")
     }
   }
 
@@ -125,7 +125,7 @@ enum DailyRecapProvider: String, Codable, CaseIterable, Sendable {
     case .custom:
       return modelOrTool ?? String(localized: "Uses the OpenAI-compatible provider in Settings.")
     case .none:
-      return String(localized: "Turns off Daily recap generation until you pick another provider.")
+      return String(localized: "Uses your Tasks board without AI-generated timeline highlights.")
     }
   }
 
@@ -228,6 +228,7 @@ struct DailyStandupGenerationMetadata: Codable, Equatable, Sendable {
   )
 
   var displayLabel: String {
+    if runtime == "tasks_board" { return String(localized: "Tasks board") }
     switch provider {
     case .dayflow:
       return String(localized: "Dayflow backend")
@@ -252,6 +253,16 @@ struct DailyStandupGenerationMetadata: Codable, Equatable, Sendable {
 struct DailyBulletItem: Identifiable, Codable, Equatable, Sendable {
   var id: UUID = UUID()
   var text: String
+  var taskId: String?
+  var taskStatus: TaskStatus?
+  var generatedText: String?
+  var isUserAdded: Bool?
+  var isUserEdited: Bool?
+
+  var preservesText: Bool {
+    isUserAdded == true || isUserEdited == true || generatedText == nil
+      || text != generatedText
+  }
 }
 
 struct DailyStandupDraft: Codable, Equatable, Sendable {
@@ -262,6 +273,42 @@ struct DailyStandupDraft: Codable, Equatable, Sendable {
   var blockersTitle: String
   var blockersBody: String
   var generation: DailyStandupGenerationMetadata?
+  var blockers: [DailyBulletItem]?
+  var omittedTaskLinks: [String]?
+  var timelineFallback: TimelineFallback?
+
+  mutating func prepareBlockers() {
+    if blockers == nil {
+      blockers = DailyStandupBoardMapper.lines(blockersBody).map { DailyBulletItem(text: $0) }
+    }
+  }
+
+  struct TimelineFallback: Codable, Equatable, Sendable {
+    var highlights: [DailyBulletItem]
+    var tasks: [DailyBulletItem]
+    var blockersBody: String
+  }
+
+  mutating func updateBlockersBody() {
+    if let blockers {
+      blockersBody = blockers.map(\.text).joined(separator: "\n")
+    }
+  }
+
+  mutating func rememberDeletions(from previous: DailyStandupDraft) {
+    var omitted = Set(omittedTaskLinks ?? [])
+    for (section, old, current) in [
+      ("highlights", previous.highlights, highlights),
+      ("tasks", previous.tasks, tasks),
+      ("blockers", previous.blockers ?? [], blockers ?? []),
+    ] {
+      let retained = Set(current.compactMap(\.taskId))
+      for id in old.compactMap(\.taskId) where !retained.contains(id) {
+        omitted.insert("\(section):\(id)")
+      }
+    }
+    omittedTaskLinks = omitted.isEmpty ? nil : omitted.sorted()
+  }
 
   static let `default` = DailyStandupDraft(
     highlightsTitle: "Yesterday's highlights",

@@ -55,6 +55,21 @@ final class TaskOperationsTests: XCTestCase {
     XCTAssertEqual(output["due_date"] as? String, "2026-12-14T12:00:00Z")
   }
 
+  func testCompletionDateSurvivesLaterEditsAndResetsWhenReopened() throws {
+    let queue = try database()
+    let completed = Date(timeIntervalSince1970: 1000)
+    try perform(queue, "task_create", ["id": "completion-date", "title": "Finish review"], actor: "user")
+    try queue.write {
+      _ = try TaskOperations.perform(
+        "task_complete", arguments: ["id": "completion-date"], actor: "user", in: $0, now: completed)
+    }
+    XCTAssertEqual(try fetch(queue, "completion-date").completedAt, completed)
+    try perform(queue, "task_update", ["id": "completion-date", "notes": "Extra context"], actor: "user")
+    XCTAssertEqual(try fetch(queue, "completion-date").completedAt, completed)
+    try perform(queue, "task_move", ["id": "completion-date", "status": "today"], actor: "user")
+    XCTAssertNil(try fetch(queue, "completion-date").completedAt)
+  }
+
   func testAgentCannotAlterUserMoveUntilExplicitlyUnpinned() throws {
     let queue = try database()
     try perform(queue, "task_create", ["id": "a", "title": "Build"])

@@ -34,6 +34,7 @@ struct DayflowTask: Codable, Identifiable, Equatable, Sendable {
   var sourceQuote: String?
   var completionActivityIds: [Int64] = []
   var completionReason: String?
+  var completedAt: Date?
   var createdBy: String = "agent"
   var updatedBy: String = "agent"
   var userLocked: Bool = false
@@ -73,7 +74,7 @@ struct DayflowTask: Codable, Identifiable, Equatable, Sendable {
     // JSONEncoder omits nil optionals; tool clients need explicit nulls when clearing a field.
     for key in [
       "due_date", "planned_day", "planned_start", "planned_end", "estimated_minutes",
-      "source_quote", "completion_reason", "external_calendar_event_id",
+      "source_quote", "completion_reason", "completed_at", "external_calendar_event_id",
     ] where result[key] == nil {
       result[key] = NSNull()
     }
