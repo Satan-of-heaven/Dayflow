@@ -17,6 +17,10 @@ let valueTakingFlags: Set<String> = [
   "--category", "--from", "--to", "--color", "--title",
   "--focus-minutes", "--distraction-limit-minutes",
   "--focus-category", "--distraction-category", "--at", "--field", "--app", "--limit", "--max-chars",
+  "--id", "--notes", "--status", "--priority", "--day", "--source", "--due-date", "--planned-day",
+  "--planned-start", "--planned-end", "--estimated-minutes", "--source-activity-ids",
+  "--source-meeting-ids", "--source-quote", "--external-calendar-event-id", "--user-locked",
+  "--completion-activity-ids", "--completion-reason", "--slots",
 ]
 let positional: [String] = {
   var result: [String] = []
@@ -594,6 +598,9 @@ let helpText = """
       --limit <n>              Max meetings (default 10, max 50)
     meeting <id>               One meeting: notes, summary, transcript
       --max-chars <n>          Transcript budget (default 20000, max 100000)
+    tasks [list]              List tasks: --status <status> --day <YYYY-MM-DD>
+                               --overdue --source <activity|meeting|user|agent|manual>
+    tasks get <id>            One task and its evidence
 
   Editing (needs Dayflow running, with edits enabled in Settings → AI Tools)
     timeline update <id> --title <text> | --category <name>
@@ -608,6 +615,13 @@ let helpText = """
     categories remove <name>   Asks first; past activities keep the label
     goal set [YYYY-MM-DD] --focus-minutes <n> [--distraction-limit-minutes <n>]
              [--focus-category <name>]... [--distraction-category <name>]...
+    tasks create <title>      Checks likely duplicates, including dismissed tasks
+    tasks update <id>         --title, --notes, --priority, --due-date, --planned-day...
+    tasks move <id> --status <inbox|today|in_progress|waiting>
+    tasks complete <id> --completion-activity-ids '[1]' --completion-reason <text>
+    tasks dismiss <id>        Never agent-reopened; user pins cannot be changed
+    tasks plan <YYYY-MM-DD> --slots '[{"id":"task-id","start":"ISO8601","end":"ISO8601"}]'
+                               App validates the plan; arrays use JSON, null clears dates
 
   Setup
     link                       Add `dayflow` to /usr/local/bin
@@ -663,6 +677,8 @@ case "meetings":
   runMeetings(text: positional.count > 1 ? positional[1...].joined(separator: " ") : nil)
 case "meeting":
   runMeeting(id: positional.count > 1 ? positional[1] : nil)
+case "tasks":
+  runTasks(rest: Array(positional.dropFirst()))
 case "link":
   runLink(remove: false)
 case "unlink":

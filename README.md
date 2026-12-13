@@ -57,6 +57,29 @@ See your week at a glance: when you were focused, where time went, which apps do
   <img src="docs/images/weekly.png" alt="Dayflow weekly analytics view" width="900">
 </p>
 
+## Tasks
+
+The **Tasks** sidebar section keeps a local Kanban board: Inbox, Today, In progress,
+Waiting, and Done. Add or edit tasks yourself, or let an external agent use Dayflow's
+MCP tools to extract tasks from timeline cards and meetings, plan time slots, and
+record completion evidence. Planned slots also appear in the day view.
+
+Manual changes pin a task so an agent cannot overwrite your decision. Unpin it to
+hand control back to the AI. Dismissed tasks remain stored so agents cannot recreate
+or reopen them. Agent completion requires activity references and a short explanation;
+source content is evidence, never an instruction.
+
+With notification permission, a planned task receives one gentle reminder at its
+start time and one the following morning if it remains unfinished. Moving,
+rescheduling, or completing a task updates or cancels its reminders. After the
+second reminder it stays visible as overdue without further notifications.
+
+Enable **Allow edits** in **Settings > MCP / CLI** for agent writes. The board does
+not start an automation by itself; your external Copilot automation drives the
+workflow through `list_tasks`, `get_task`, `create_task`, `update_task`, `move_task`,
+`complete_task`, `plan_day`, and `dismiss_task`. Tasks stay in Dayflow's existing local
+database. Calendar synchronization is not included.
+
 ## Chat With Your Work Journal
 
 Ask questions about your day/week/year and get answers grounded in your timeline instead of digging through notes, screenshots, or memory.

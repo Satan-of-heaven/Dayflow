@@ -106,7 +106,7 @@ private let dateProperty: [String: Any] = [
   "description": "Day as YYYY-MM-DD. Omit for the current Dayflow day (days start at 4 AM).",
 ]
 
-func toolDefinitions() -> [[String: Any]] {
+func toolDefinitions(editsEnabled: Bool = AgentBridge.editsEnabled) -> [[String: Any]] {
   var tools: [[String: Any]] = [
     [
       "name": "get_time_breakdown",
@@ -174,7 +174,9 @@ func toolDefinitions() -> [[String: Any]] {
     ],
   ]
 
-  if AgentBridge.editsEnabled {
+  tools += taskToolDefinitions(editsEnabled: editsEnabled)
+
+  if editsEnabled {
     tools += [
       [
         "name": "create_category",
@@ -293,7 +295,7 @@ private func toolError(
   return result
 }
 
-func callTool(name: String, arguments: [String: Any]) -> [String: Any] {
+func callTool(name: String, arguments: [String: Any], taskService: TaskService = TaskService()) -> [String: Any] {
   do {
     switch name {
     case "get_time_breakdown":
@@ -325,12 +327,21 @@ func callTool(name: String, arguments: [String: Any]) -> [String: Any] {
       ])
     case "get_status":
       return try runStatusTool()
+    case "list_tasks", "get_task", "create_task", "update_task", "move_task",
+      "complete_task", "dismiss_task", "plan_day":
+      return toolResult(try taskService.execute(name: name, arguments: arguments))
     case "create_category", "update_category", "delete_category",
       "update_activity", "update_activity_summary", "delete_activity", "set_day_goal":
       return runWriteTool(name: name, arguments: arguments)
     default:
       return toolError("Unknown tool: \(name)", failureCategory: "invalid_input")
     }
+  } catch let error as TaskError {
+    var result = toolResult(["error": error.message, "code": error.code], isError: true)
+    result["_telemetry_failure_category"] = error.code
+    return result
+  } catch let error as AgentBridge.BridgeError {
+    return toolError(error.message, failureCategory: error.code)
   } catch DatabaseError.notFound {
     return toolError(
       "No Dayflow data found. The user needs to open Dayflow and record first.",

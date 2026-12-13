@@ -18,6 +18,7 @@ private enum SidebarMetrics {
 
 enum SidebarIcon: CaseIterable {
   case timeline
+  case tasks
   case daily
   case weekly
   case chat
@@ -29,6 +30,7 @@ enum SidebarIcon: CaseIterable {
   var assetName: String? {
     switch self {
     case .timeline: return "TimelineIcon"
+    case .tasks: return nil
     case .daily: return "DailyIcon"
     case .weekly: return "WeeklyIcon"
     case .chat: return "ChatIcon"
@@ -41,6 +43,7 @@ enum SidebarIcon: CaseIterable {
 
   var systemNameFallback: String? {
     switch self {
+    case .tasks: return "checklist"
     case .flow: return "water.waves"
     case .agents: return "sparkles"
     case .bug: return "exclamationmark.bubble.fill"
@@ -52,6 +55,7 @@ enum SidebarIcon: CaseIterable {
   var displayName: String {
     switch self {
     case .timeline: return String(localized: "Timeline")
+    case .tasks: return String(localized: "Tasks")
     case .daily:
       return String(
         localized: "sidebar.daily", defaultValue: "Daily",
@@ -71,6 +75,7 @@ enum SidebarIcon: CaseIterable {
   var analyticsTabName: String {
     switch self {
     case .timeline: return "timeline"
+    case .tasks: return "tasks"
     case .daily: return "daily"
     case .weekly: return "weekly"
     case .chat: return "dashboard"

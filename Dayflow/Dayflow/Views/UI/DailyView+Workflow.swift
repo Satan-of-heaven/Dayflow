@@ -21,6 +21,7 @@ extension DailyView {
       ScrollView(.vertical, showsIndicators: false) {
         VStack(alignment: .leading, spacing: sectionSpacing) {
           topControls(scale: scale)
+          TasksPlannedStrip(tasks: plannedTasks, day: selectedDate, onOpenTasks: onOpenTasks)
           workflowSection(scale: scale, isViewingToday: isViewingToday)
             .padding(.horizontal, CGFloat(StandupStyle.todayPadding))
             // "After": gap between the date row and this section is 32pt

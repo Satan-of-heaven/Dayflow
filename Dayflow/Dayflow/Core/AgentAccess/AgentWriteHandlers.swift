@@ -65,6 +65,9 @@ enum AgentWriteHandlers {
     case "activity_summary_update": return try activitySummaryUpdate(arguments)
     case "activity_delete": return try activityDelete(arguments)
     case "goal_set": return try goalSet(arguments)
+    case "task_create", "task_update", "task_move", "task_complete", "task_dismiss",
+      "task_plan_day":
+      return try taskOperation(operation, arguments: arguments)
     default:
       throw AgentWriteError(code: "unknown_operation", message: "Unknown operation: \(operation)")
     }

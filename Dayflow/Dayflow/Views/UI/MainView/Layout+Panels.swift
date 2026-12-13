@@ -74,7 +74,11 @@ extension MainView {
       case .agents:
         AgentPlaybackView()
       case .daily:
-        DailyView(selectedDate: $selectedDate)
+        DailyView(
+          selectedDate: $selectedDate, plannedTasks: tasksStore.tasks,
+          onOpenTasks: { selectedIcon = .tasks })
+      case .tasks:
+        TasksView(store: tasksStore, onOpenSource: openTaskSource)
       case .weekly:
         WeeklyView()
       case .bug:
@@ -145,6 +149,10 @@ extension MainView {
   private var timelineLeftColumn: some View {
     VStack(alignment: .leading, spacing: TimelineAlignment.headerContentGap) {
       timelineHeader
+      TasksPlannedStrip(
+        tasks: tasksStore.tasks, day: selectedDate,
+        onOpenTasks: { selectedIcon = .tasks })
+        .padding(.horizontal, 20)
       timelineContent
     }
     .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

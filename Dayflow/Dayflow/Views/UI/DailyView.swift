@@ -8,6 +8,8 @@ struct DailyView: View {
   @Environment(\.stylePreviewAfter) var stylePreviewAfter
   @AppStorage("isDailyUnlocked") var isUnlocked: Bool = false
   @Binding var selectedDate: Date
+  var plannedTasks: [DayflowTask] = []
+  var onOpenTasks: () -> Void = {}
   @EnvironmentObject var categoryStore: CategoryStore
 
   @State var accessFlowStep: DailyAccessFlowStep = .intro

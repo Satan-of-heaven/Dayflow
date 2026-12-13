@@ -607,6 +607,8 @@ struct DayflowApp: App {
         NotificationCenter.default.post(name: .navigateToFlow, object: nil)
       case .timeline:
         NotificationCenter.default.post(name: .navigateToTimeline, object: nil)
+      case .tasks:
+        NotificationCenter.default.post(name: .navigateToTasks, object: nil)
       case .weekly:
         NotificationCenter.default.post(name: .navigateToWeekly, object: nil)
       }
@@ -639,6 +641,7 @@ extension Notification.Name {
   static let navigateToPrivacySettings = Notification.Name("navigateToPrivacySettings")
   static let navigateToFlow = Notification.Name("navigateToFlow")
   static let navigateToTimeline = Notification.Name("navigateToTimeline")
+  static let navigateToTasks = Notification.Name("navigateToTasks")
 }
 
 @MainActor

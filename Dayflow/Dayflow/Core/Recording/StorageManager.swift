@@ -255,6 +255,12 @@ final class StorageManager: StorageManaging, @unchecked Sendable {
     performIntegrityCheck()
 
     migrate()
+    do {
+      try Self.taskMigrator().migrate(db)
+    } catch {
+      // Task persistence must not silently run on an incomplete schema.
+      fatalError("Task database migration failed: \(error)")
+    }
     migrateLegacyChunkPathsIfNeeded()
     truncateOversizedLLMCallBodiesIfNeeded()
 

@@ -16,6 +16,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     case support
     case flow
     case timeline
+    case tasks
   }
 
   // Controls whether the app is allowed to terminate.

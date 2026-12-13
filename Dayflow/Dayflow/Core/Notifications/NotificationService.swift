@@ -26,6 +26,9 @@ final class NotificationService: NSObject, ObservableObject {
   private let center = UNUserNotificationCenter.current()
 
   @Published private(set) var permissionGranted: Bool = false
+  private var taskObserver: NSObjectProtocol?
+  private var taskReminderRefreshRunning = false
+  private var taskReminderRefreshNeeded = false
 
   override private init() {
     super.init()
@@ -37,11 +40,95 @@ final class NotificationService: NSObject, ObservableObject {
   func start() {
     center.delegate = self
     registerProviderProblemActions()
+    if taskObserver == nil && ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+      taskObserver = NotificationCenter.default.addObserver(
+        forName: .tasksUpdated, object: nil, queue: .main
+      ) { [weak self] _ in
+        Task { @MainActor [weak self] in self?.refreshTaskReminders() }
+      }
+    }
 
     // Check current permission status
     Task {
       await retireJournalNotifications()
       await checkPermissionStatus()
+      refreshTaskReminders()
+    }
+  }
+
+  /// Two quiet, non-repeating requests. Persist the fire dates after acceptance so a
+  /// delivered reminder is never reissued on launch. Planning revisions get new identifiers.
+  func refreshTaskReminders() {
+    guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+    taskReminderRefreshNeeded = true
+    guard !taskReminderRefreshRunning else { return }
+    taskReminderRefreshRunning = true
+    Task {
+      defer { taskReminderRefreshRunning = false }
+      while taskReminderRefreshNeeded {
+        taskReminderRefreshNeeded = false
+        do { try await reconcileTaskReminders() }
+        catch { print("[NotificationService] Task reminder reconciliation failed: \(error)") }
+      }
+    }
+  }
+
+  private func reconcileTaskReminders() async throws {
+    let tasks = try StorageManager.shared.fetchTasks()
+    let active = tasks.filter { $0.status.isActive && $0.plannedStart != nil }
+    let validIdentifiers = Set(active.flatMap { task in
+      (0..<2).map { "task.\(task.id).\(task.reminderGeneration).\($0)" }
+    })
+    let pending = await center.pendingNotificationRequests()
+    let delivered = await center.deliveredNotifications()
+    center.removePendingNotificationRequests(withIdentifiers: pending.map(\.identifier).filter {
+      $0.hasPrefix("task.") && !validIdentifiers.contains($0)
+    })
+    center.removeDeliveredNotifications(withIdentifiers: delivered.map { $0.request.identifier }.filter {
+      $0.hasPrefix("task.") && !validIdentifiers.contains($0)
+    })
+    guard !active.isEmpty else { return }
+    var status = await authorizationStatus()
+    if status == .notDetermined {
+      await requestPermission()
+      status = await authorizationStatus()
+    }
+    guard Self.canScheduleNotifications(for: status) else { return }
+    let pendingIds = Set(pending.map(\.identifier))
+    let deliveredIds = Set(delivered.map { $0.request.identifier })
+    for task in active {
+      for (index, fireDate) in TaskValidation.reminderDates(for: task).enumerated() {
+        let recorded = index == 0 ? task.plannedReminderScheduledAt : task.morningReminderScheduledAt
+        guard recorded == nil, fireDate > Date() else { continue }
+        let identifier = "task.\(task.id).\(task.reminderGeneration).\(index)"
+        // Recover an accepted request if the app exited between scheduling and persisting.
+        if pendingIds.contains(identifier) || deliveredIds.contains(identifier) {
+          try StorageManager.shared.markTaskReminderScheduled(
+            id: task.id, generation: task.reminderGeneration, index: index, date: fireDate)
+          continue
+        }
+        guard let current = try StorageManager.shared.fetchTask(id: task.id),
+          current.reminderGeneration == task.reminderGeneration, current.status.isActive else {
+          taskReminderRefreshNeeded = true
+          break
+        }
+        let content = UNMutableNotificationContent()
+        content.title = index == 0 ? "A gentle task reminder" : "Still on your list"
+        content.body = task.title
+        content.userInfo = ["task_id": task.id, "untrusted_content": true]
+        // Deliberately no sound or badge.
+        let components = Calendar.current.dateComponents(
+          [.year, .month, .day, .hour, .minute, .second], from: fireDate)
+        do {
+          try await center.add(UNNotificationRequest(
+            identifier: identifier, content: content,
+            trigger: UNCalendarNotificationTrigger(dateMatching: components, repeats: false)))
+          try StorageManager.shared.markTaskReminderScheduled(
+            id: task.id, generation: task.reminderGeneration, index: index, date: fireDate)
+        } catch {
+          print("[NotificationService] Task reminder failed (\(identifier)): \(error)")
+        }
+      }
     }
   }
 
@@ -542,6 +629,7 @@ extension NotificationService: UNUserNotificationCenterDelegate {
     let isFlowNotification = identifier == "flow.waitlist.reply"
     let isGettingStartedNotification = identifier.hasPrefix("gettingStarted.")
     let isProviderProblemNotification = identifier.hasPrefix("provider.")
+    let isTaskNotification = identifier.hasPrefix("task.")
     let actionIdentifier = response.actionIdentifier
     let signInProvider =
       (response.notification.request.content.userInfo["sign_in_provider"]
@@ -549,13 +637,18 @@ extension NotificationService: UNUserNotificationCenterDelegate {
     guard
       isDailyRecapNotification || isWeeklyUnlockNotification || isSupportNotification
         || isFlowNotification || isGettingStartedNotification || isProviderProblemNotification
+        || isTaskNotification
     else {
       completionHandler()
       return
     }
 
     Task { @MainActor in
-      if isProviderProblemNotification {
+      if isTaskNotification {
+        guard actionIdentifier == UNNotificationDefaultActionIdentifier else { return }
+        AppDelegate.pendingNotificationNavigationDestination = .tasks
+        activateAppForNotificationTap()
+      } else if isProviderProblemNotification {
         AnalyticsService.shared.capture(
           "provider_problem_notification_clicked", ["action": actionIdentifier])
         guard actionIdentifier != providerProblemLaterAction,
@@ -624,6 +717,11 @@ extension NotificationService: UNUserNotificationCenterDelegate {
     let identifier = notification.request.identifier
     let day = notification.request.content.userInfo["day"] as? String
     print("[NotificationService] willPresent identifier=\(identifier) day=\(day ?? "nil")")
+
+    if identifier.hasPrefix("task.") {
+      completionHandler([.banner])
+      return
+    }
 
     if identifier.hasPrefix("daily.") {
       print("[NotificationService] willPresent options=banner,sound identifier=\(identifier)")

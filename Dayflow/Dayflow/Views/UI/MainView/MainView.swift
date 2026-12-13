@@ -19,6 +19,9 @@ struct MainView: View {
   @Environment(\.dayflowTheme) var theme
   @Environment(\.stylePreviewAfter) var stylePreviewAfter
   @State var selectedIcon: SidebarIcon = .timeline
+  @StateObject var tasksStore = TasksStore()
+  @State var taskMeetingSelection: TaskMeetingSelection?
+  @State var taskSourceError: String?
   // Flow's web view outlives a switch to another tab by `flowKeepAlive`, so a
   // quick look at the timeline doesn't reload Flow or cut off a voice call.
   @State var flowAlive = false
@@ -119,6 +122,21 @@ struct MainView: View {
 
   var body: some View {
     mainLayout
+      .task { await tasksStore.reload() }
+      .onReceive(NotificationCenter.default.publisher(for: .tasksUpdated)) { _ in
+        Task { await tasksStore.reload() }
+      }
+      .sheet(item: $taskMeetingSelection) { selection in
+        MeetingsView(initialSelection: selection.id)
+      }
+      .alert("Couldn’t open task source", isPresented: Binding(
+        get: { taskSourceError != nil },
+        set: { if !$0 { taskSourceError = nil } }
+      )) {
+        Button("OK", role: .cancel) { taskSourceError = nil }
+      } message: {
+        Text(taskSourceError ?? "")
+      }
       .onReceive(NotificationCenter.default.publisher(for: .navigateToSupport)) { _ in
         selectedIcon = .bug
       }
@@ -142,6 +160,10 @@ struct MainView: View {
         withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
           selectedIcon = .timeline
         }
+      }
+      .onReceive(NotificationCenter.default.publisher(for: .navigateToTasks)) { _ in
+        selectedIcon = .tasks
+        Task { await tasksStore.reload() }
       }
       .onReceive(NotificationCenter.default.publisher(for: .navigateToAccountSettings)) { _ in
         withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
