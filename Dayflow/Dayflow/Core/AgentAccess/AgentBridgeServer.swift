@@ -44,12 +44,19 @@ final class AgentBridgeServer {
   // MARK: - Lifecycle
 
   func startIfEnabled() {
+    // A test-host launch must not take the socket away from the user's running app.
+    guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
     if AgentAccessPreferences.editsEnabled { start() }
   }
 
   func start() {
     guard listenFD < 0 else { return }
     let path = Self.socketPath
+
+    guard !Self.isSocketLive(at: path) else {
+      print("⚠️ AgentBridge: another Dayflow is already listening at \(path)")
+      return
+    }
 
     // A stale socket file from a previous run blocks bind().
     unlink(path)
@@ -96,6 +103,26 @@ final class AgentBridgeServer {
     source.resume()
     acceptSource = source
     print("ℹ️ AgentBridge: listening at \(path)")
+  }
+
+  static func isSocketLive(at path: String) -> Bool {
+    let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+    guard fd >= 0 else { return false }
+    defer { close(fd) }
+
+    var address = sockaddr_un()
+    address.sun_family = sa_family_t(AF_UNIX)
+    guard path.utf8.count < MemoryLayout.size(ofValue: address.sun_path) else { return false }
+    withUnsafeMutableBytes(of: &address.sun_path) { buffer in
+      path.utf8CString.withUnsafeBytes { source in
+        buffer.copyBytes(from: source.prefix(buffer.count))
+      }
+    }
+    return withUnsafePointer(to: &address) { pointer in
+      pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+        connect(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) == 0
+      }
+    }
   }
 
   func stop() {
