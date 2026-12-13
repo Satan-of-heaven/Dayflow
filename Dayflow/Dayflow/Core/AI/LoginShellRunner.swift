@@ -14,6 +14,43 @@ struct LoginShellResult {
 /// This ensures CLIs installed via nvm, homebrew, cargo, etc. are found.
 struct LoginShellRunner {
 
+  private final class PipeCapture: @unchecked Sendable {
+    private let handle: FileHandle
+    private let lock = NSLock()
+    private var data = Data()
+    private var finished = false
+
+    init(_ pipe: Pipe) {
+      handle = pipe.fileHandleForReading
+      handle.readabilityHandler = { [self] handle in
+        lock.lock()
+        defer { lock.unlock() }
+        guard !finished else { return }
+        let chunk = handle.availableData
+        if chunk.isEmpty {
+          handle.readabilityHandler = nil
+        } else {
+          data.append(chunk)
+        }
+      }
+    }
+
+    func finish(drainToEOF: Bool) -> String {
+      handle.readabilityHandler = nil
+      lock.lock()
+      defer { lock.unlock() }
+      guard !finished else { return String(data: data, encoding: .utf8) ?? "" }
+      finished = true
+      // Drain remaining output after normal exit, but don't wait for EOF on timeout:
+      // descendants may still hold the pipe open.
+      if drainToEOF {
+        data.append(handle.readDataToEndOfFile())
+      }
+      handle.closeFile()
+      return String(data: data, encoding: .utf8) ?? ""
+    }
+  }
+
   /// Detects the user's configured login shell (e.g., /bin/bash or /bin/zsh)
   static var userLoginShell: URL {
     if let entry = getpwuid(getuid()),
@@ -76,6 +113,13 @@ struct LoginShellRunner {
     process.standardError = stderrPipe
     process.standardInput = FileHandle.nullDevice
 
+    let stdoutCapture = PipeCapture(stdoutPipe)
+    let stderrCapture = PipeCapture(stderrPipe)
+    defer {
+      _ = stdoutCapture.finish(drainToEOF: false)
+      _ = stderrCapture.finish(drainToEOF: false)
+    }
+
     do {
       try process.run()
     } catch {
@@ -95,10 +139,8 @@ struct LoginShellRunner {
         stdout: "", stderr: "Command timed out after \(Int(timeout))s", exitCode: -2)
     }
 
-    let stdout =
-      String(data: stdoutPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
-    let stderr =
-      String(data: stderrPipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+    let stdout = stdoutCapture.finish(drainToEOF: true)
+    let stderr = stderrCapture.finish(drainToEOF: true)
 
     return LoginShellResult(stdout: stdout, stderr: stderr, exitCode: process.terminationStatus)
   }

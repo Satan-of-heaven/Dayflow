@@ -25,8 +25,15 @@ enum CopilotProvider {
   static func complete(_ request: OllamaProvider.ChatRequest) async throws -> String {
     let model = request.model == defaultModelLabel ? "" : request.model
     return try await Task.detached(priority: .utility) {
-      let (prompt, images) = try flatten(request)
-      return try CopilotCLI.run(prompt: prompt, images: images, model: model)
+      do {
+        let (prompt, images) = try flatten(request)
+        return try CopilotCLI.run(prompt: prompt, images: images, model: model)
+      } catch {
+        let failure = error as NSError
+        print(
+          "[CopilotProvider] \(failure.domain) (\(failure.code)): \(failure.localizedDescription)")
+        throw error
+      }
     }.value
   }
 
