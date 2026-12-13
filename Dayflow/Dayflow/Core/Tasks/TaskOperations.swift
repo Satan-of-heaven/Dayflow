@@ -9,7 +9,10 @@ enum TaskOperations {
     meetings: [TaskValidation.Interval] = [], now: Date = Date(),
     calendar: Calendar = .current
   ) throws -> [String: Any] {
-    guard ["agent", "user"].contains(actor) else { throw TaskValidation.error("Invalid actor.") }
+    guard ["agent", "user", "assistant"].contains(actor) else { throw TaskValidation.error("Invalid actor.") }
+    // The in-app assistant acts with agent permissions, plus evidence-only completion of pins.
+    let isAssistant = actor == "assistant"
+    let actor = isAssistant ? "agent" : actor
     if operation == "task_plan_day" {
       return try plan(arguments, actor: actor, in: db, meetings: meetings, now: now, calendar: calendar)
     }
@@ -47,7 +50,12 @@ enum TaskOperations {
       guard let existing = try StorageManager.fetchTask(id: string(id, field: "id"), in: db) else {
         throw TaskValidation.error("not_found", "Task not found.")
       }
-      try TaskValidation.canEdit(existing, actor: actor)
+      // Pinned tasks stay the user's, but the in-app assistant may complete them with evidence: it may
+      // only supply the evidence and reason, never other fields. MCP agents never get this.
+      let evidenceOnlyCompletion = operation == "task_complete" && isAssistant
+        && existing.status.isActive
+        && Set(arguments.keys).isSubset(of: ["id", "completion_activity_ids", "completion_reason"])
+      if !evidenceOnlyCompletion { try TaskValidation.canEdit(existing, actor: actor) }
       task = existing
     }
     let previous = task

@@ -196,6 +196,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     // Start daily recap generation scheduler (checks every 5 minutes)
     DailyRecapScheduler.shared.start()
 
+    // In-app task discovery, planning and morning/evening check-ins
+    TaskAssistant.shared.start()
+
     // Flow desktop overlay (creature toasts/nudges) tracks the session mirror
     FlowOverlayController.shared.start()
     FlowEarlyBirdController.shared.start()

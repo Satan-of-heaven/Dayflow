@@ -24,6 +24,27 @@ extension StorageManager {
         CREATE INDEX tasks_planning ON tasks(planned_start, planned_end);
         """)
     }
+    migrator.registerMigration("createTaskAssistantV1") { db in
+      try db.execute(sql: """
+        CREATE TABLE task_check_ins (
+          day TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          created_at REAL NOT NULL,
+          PRIMARY KEY (day, kind)
+        );
+        CREATE TABLE task_assistant_state (
+          key TEXT PRIMARY KEY NOT NULL,
+          value TEXT NOT NULL
+        );
+        CREATE TABLE task_slips (
+          task_id TEXT PRIMARY KEY NOT NULL,
+          slip_days INTEGER NOT NULL,
+          last_slip_day TEXT NOT NULL,
+          flagged INTEGER NOT NULL DEFAULT 0
+        );
+        """)
+    }
     return migrator
   }
 

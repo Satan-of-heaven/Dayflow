@@ -15,6 +15,7 @@ struct SettingsView: View {
     case storage
     case privacy
     case providers
+    case tasks
     case aiTools
     case data
     case other
@@ -28,6 +29,7 @@ struct SettingsView: View {
       case .storage: return String(localized: "Storage")
       case .privacy: return String(localized: "Privacy")
       case .providers: return String(localized: "Providers")
+      case .tasks: return String(localized: "Tasks")
       case .aiTools: return String(localized: "MCP / CLI")
       case .data: return String(localized: "Export")
       case .other: return String(localized: "Other")
@@ -276,6 +278,8 @@ struct SettingsView: View {
         SettingsRecordingPrivacyTabView(viewModel: privacyViewModel)
       case .providers:
         SettingsProvidersTabView(viewModel: providersViewModel)
+      case .tasks:
+        SettingsTasksTabView()
       case .aiTools:
         SettingsAgentAccessTabView(viewModel: agentAccessViewModel)
       case .data:

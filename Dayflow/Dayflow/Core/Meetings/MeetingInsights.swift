@@ -68,8 +68,16 @@ final class MeetingInsights: ObservableObject {
   /// Called by the capture controller once a meeting's last chunk is saved.
   func meetingDidEnd(id: UUID) {
     reload()
-    guard MeetingAudioPreferences.autoSummarize, meeting(id: id) != nil else { return }
-    Task { await summarize(id: id) }
+    guard meeting(id: id) != nil else { return }
+    guard MeetingAudioPreferences.autoSummarize else {
+      NotificationCenter.default.post(name: .meetingInsightsReady, object: nil, userInfo: ["meetingId": id])
+      return
+    }
+    Task {
+      await summarize(id: id)
+      // A failed summary still leaves a transcript worth scanning for tasks.
+      NotificationCenter.default.post(name: .meetingInsightsReady, object: nil, userInfo: ["meetingId": id])
+    }
   }
 
   // MARK: Editing

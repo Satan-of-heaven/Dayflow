@@ -65,3 +65,53 @@ final class TasksBoardRenderingTests: XCTestCase {
     print("Synthetic Tasks screenshots: \(directory.path)")
   }
 }
+
+@MainActor
+final class DailyCheckInRenderingTests: XCTestCase {
+  func testCheckInPanelRendersSyntheticPlanAndReviewInBothAppearances() throws {
+    let now = Date()
+    let day = DateFormatter.yyyyMMdd.string(from: now)
+    var morning = DailyCheckIn(kind: .morning, day: day, createdAt: now, provider: "Stub")
+    morning.goal = "Ship the release checklist"
+    morning.focus = [
+      .init(taskId: "a", title: "Draft the release checklist", start: now, end: now.addingTimeInterval(3600)),
+      .init(taskId: "b", title: "Review the onboarding flow", start: nil, end: nil),
+    ]
+    morning.preBriefs = [.init(
+      title: "Weekly sync (expected)", expectedStart: now.addingTimeInterval(7200),
+      brief: "Last time: agreed to cut scope; two items still open.", openItems: [])]
+    morning.tip = "Yesterday: 14 app switches before 10:00 -> try one focus block first"
+    var evening = DailyCheckIn(kind: .evening, day: day, createdAt: now, provider: "Stub")
+    evening.goal = morning.goal
+    evening.goalAchieved = "partly"
+    evening.done = [.init(taskId: "c", title: "Publish the meeting notes", detail: "evidence #104")]
+    evening.carried = [.init(taskId: "b", title: "Review the onboarding flow", detail: "Interrupted; replanned Tue 09:30")]
+    evening.plannedFocusMinutes = 150
+    evening.actualFocusMinutes = 95
+    evening.tip = "Today: late start -> try opening the checklist at 09:00"
+
+    let directory = FileManager.default.temporaryDirectory
+      .appendingPathComponent("DayflowCheckInSnapshots-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    for (name, theme, scheme, fixture) in [
+      ("checkins-light", DayflowTheme.light, ColorScheme.light, [morning, evening]),
+      ("checkins-dark", DayflowTheme.dark, ColorScheme.dark, [morning, evening]),
+      ("checkins-empty", DayflowTheme.light, ColorScheme.light, []),
+    ] {
+      let root = DailyCheckInPanel(day: now, fixture: fixture)
+        .padding(16)
+        .dayflowTheme(theme)
+        .environment(\.colorScheme, scheme)
+        .background(theme.panelSolid)
+        .frame(width: 1000, height: 320, alignment: .top)
+      let view = NSHostingView(rootView: root)
+      view.frame = NSRect(x: 0, y: 0, width: 1000, height: 320)
+      view.layoutSubtreeIfNeeded()
+      let bitmap = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+      view.cacheDisplay(in: view.bounds, to: bitmap)
+      let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+      try png.write(to: directory.appendingPathComponent("\(name).png"))
+    }
+    print("Synthetic check-in screenshots: \(directory.path)")
+  }
+}

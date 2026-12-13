@@ -74,11 +74,31 @@ start time and one the following morning if it remains unfinished. Moving,
 rescheduling, or completing a task updates or cancels its reminders. After the
 second reminder it stays visible as overdue without further notifications.
 
-Enable **Allow edits** in **Settings > MCP / CLI** for agent writes. The board does
-not start an automation by itself; your external Copilot automation drives the
-workflow through `list_tasks`, `get_task`, `create_task`, `update_task`, `move_task`,
-`complete_task`, `plan_day`, and `dismiss_task`. Tasks stay in Dayflow's existing local
-database. Calendar synchronization is not included.
+Dayflow runs the task assistant itself (**Settings > Tasks**, every part on by default):
+
+- **Find tasks** scans new timeline activity at most every 30 minutes and each meeting
+  once its summary (or transcript) is ready. It uses the provider chosen for Daily
+  (including GitHub Copilot and custom OpenAI-compatible endpoints) and shows a visible
+  status when none is available. It only records actions you own, merges new evidence
+  into existing AI tasks, never recreates dismissed tasks, never edits pinned or
+  user-created tasks and completes them only with activity evidence. Screen and meeting
+  text is untrusted data; the reply must be JSON and every field is validated and bounded.
+- **Plan tasks automatically** is deterministic: Today and urgent tasks go into free time
+  of the working day (default 09:00–18:00) around meetings, recorded activity and other
+  slots, with a 20% buffer and at most 5 hours a day. Missed slots move on; after two
+  slipped working days AI tasks get high priority and a split/delegate/drop note.
+- **Morning plan** (default 08:30 on workdays) and **Evening review** (17:45) appear in
+  Daily, can be run on demand and are also written to
+  `<coach folder>/reports/daily/<yyyy-mm-dd>-morning.md` / `-evening.md` (default
+  `~/Documents/Dayflow Coach`, skipped when the folder is missing). The evening review
+  appends a dated line to `experiments.md` when it finds evidence for a running experiment.
+
+The prompts are versioned in `Dayflow/Dayflow/Core/Tasks/TaskAssistantPrompts.swift`.
+
+Enable **Allow edits** in **Settings > MCP / CLI** for agent writes. External agents can
+still act on the board through `list_tasks`, `get_task`, `create_task`, `update_task`,
+`move_task`, `complete_task`, `plan_day`, and `dismiss_task`. Tasks stay in Dayflow's
+existing local database. Calendar synchronization is not included.
 
 ## Chat With Your Work Journal
 
