@@ -74,7 +74,10 @@ final class MeetingInsights: ObservableObject {
   /// Called by the capture controller once a meeting's last chunk is saved.
   func meetingDidEnd(id: UUID) {
     reload()
-    guard meeting(id: id)?.hasMeetingSpeech == true else { return }
+    guard meeting(id: id)?.hasMeetingSpeech == true else {
+      if meeting(id: id) == nil { discardAccidentalSession(id: id) }
+      return
+    }
     guard MeetingAudioPreferences.autoSummarize else {
       NotificationCenter.default.post(name: .meetingInsightsReady, object: nil, userInfo: ["meetingId": id])
       return
@@ -117,6 +120,31 @@ final class MeetingInsights: ObservableObject {
       reload()
     } catch {
       errors[id] = error.localizedDescription
+    }
+  }
+
+  /// Removes the audio, transcript chunks and record of a finished capture
+  /// that `reload` hid as too short or speech-free. Long captures still
+  /// waiting for a transcription retry stay listed and are never reached here.
+  private func discardAccidentalSession(id: UUID) {
+    guard !MeetingAudioController.shared.hasPendingAudio(id: id) else { return }
+    let transcripts = store.transcripts(from: 0, to: Int.max).filter { ($0.sessionId ?? $0.id) == id }
+    let record = store.record(id: id)
+    let hasAudio = recordings.contains { $0.meetingId == id }
+    guard !transcripts.isEmpty || record != nil || hasAudio else { return }
+    if let record, record.linkedText != nil {
+      let meeting = Meeting(
+        id: id, startTs: transcripts.map(\.startTs).min() ?? 0,
+        endTs: transcripts.map(\.endTs).max() ?? record.endTs,
+        source: transcripts.first?.source, lines: [], record: record)
+      guard unlink(meeting) else { return }
+    }
+    do {
+      try store.deleteMeeting(id: id, transcriptIds: transcripts.map(\.id))
+      print("[MeetingInsights] Discarded accidental meeting capture \(id.uuidString)")
+      reload()
+    } catch {
+      print("⚠️ [MeetingInsights] Could not discard accidental meeting capture: \(error)")
     }
   }
 

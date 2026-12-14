@@ -425,6 +425,48 @@ final class MeetingInsightsTests: XCTestCase {
       ["Send the proposal."])
   }
 
+  @MainActor
+  func testEndedAccidentalSessionDeletesRetainedAudioButKeepsRetryableAndRealMeetings() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingTranscriptStore(rootURL: root)
+    func retain(_ meetingId: UUID, seconds: Int) throws -> MeetingRecording {
+      let track = root.appendingPathComponent("\(UUID().uuidString).m4a")
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+      try Data([0]).write(to: track)
+      let start = Date(timeIntervalSince1970: 100)
+      return try store.retain(
+        MeetingAudioChunk(
+          startedAt: start, endedAt: start.addingTimeInterval(TimeInterval(seconds)),
+          tracks: [.init(speaker: .me, url: track, startedAt: start)]),
+        meetingId: meetingId, source: nil)
+    }
+    let accidental = UUID(), silent = UUID(), retryable = UUID(), real = UUID()
+    for (id, seconds, text) in [
+      (accidental, 7, "Thank you."), (silent, 120, "Thank you. Thank you."),
+      (real, 120, "Send the proposal."),
+    ] {
+      let recording = try retain(id, seconds: seconds)
+      try store.replaceTranscript(MeetingTranscript(
+        id: recording.id, startTs: 100, endTs: 100 + seconds, source: nil,
+        segments: [seg(.me, 100, text)], sessionId: id))
+      store.save(MeetingRecord(id: id, summary: "Prior summary", endTs: 100 + seconds))
+    }
+    _ = try retain(retryable, seconds: 120)
+
+    let insights = MeetingInsights(store: store, updateCardLinks: { _, _ in [] })
+    for id in [accidental, silent, retryable] { insights.meetingDidEnd(id: id) }
+
+    for id in [accidental, silent] {
+      XCTAssertFalse(FileManager.default.fileExists(atPath: store.audioDirectory(id: id).path))
+      XCTAssertNil(store.record(id: id))
+      XCTAssertTrue(store.transcripts(from: 0, to: Int.max).allSatisfy { $0.sessionId != id })
+    }
+    XCTAssertEqual(try store.recordings(id: retryable).count, 1)
+    XCTAssertEqual(try store.recordings(id: real).count, 1)
+    XCTAssertEqual(Set(insights.meetings.map(\.id)), [retryable, real])
+  }
+
   func testCardTextCompareAndSwapHandlesNullAndRejectsStaleOrDeletedRows() throws {
     let queue = try meetingDatabase()
     try queue.write { db in
