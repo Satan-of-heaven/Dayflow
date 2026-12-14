@@ -230,6 +230,7 @@ enum OpenAITranscriptionResponse {
   }
 
   private struct Segment: Decodable {
+    let no_speech_prob: Double?
     let text: String?
     let start: Double?
     let end: Double?
@@ -250,10 +251,17 @@ enum OpenAITranscriptionResponse {
     }
 
     if let words = payload.words, !words.isEmpty {
-      return words.compactMap(recognized)
+      let silence = (payload.segments ?? []).filter { ($0.no_speech_prob ?? 0) >= 0.95 }
+      return words.compactMap(recognized).filter { word in
+        !silence.contains { segment in
+          guard let start = segment.start, let end = segment.end else { return false }
+          return start <= word.offset && word.offset < end
+        }
+      }
     }
     if let segments = payload.segments, !segments.isEmpty {
       return segments.flatMap { segment -> [MeetingTranscriptMerge.RecognizedWord] in
+        guard (segment.no_speech_prob ?? 0) < 0.95 else { return [] }
         if let words = segment.words, !words.isEmpty { return words.compactMap(recognized) }
         return [Word(word: segment.text, text: nil, start: segment.start, end: segment.end)]
           .compactMap(recognized)

@@ -879,7 +879,7 @@ final class LLMService: LLMServicing {
     let start = Int(windowStart.timeIntervalSince1970)
     let end = Int(windowEnd.timeIntervalSince1970)
     return MeetingTranscriptMerge.observations(
-      from: MeetingTranscriptStore.shared.transcripts(from: start, to: end),
+      from: MeetingTranscriptStore.shared.timelineTranscripts(from: start, to: end),
       windowStart: start,
       windowEnd: end,
       bounds: lower...upper,

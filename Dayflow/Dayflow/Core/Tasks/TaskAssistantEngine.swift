@@ -166,13 +166,17 @@ final class TaskAssistantEngine: @unchecked Sendable {
           }
           return (cards, latest, tasks)
         }
-        if let cursor = try StorageManager.assistantState(StateKey.cardCursor, in: db).flatMap(Int64.init) {
-          return (try StorageManager.fetchEvidenceCards(afterId: cursor, limit: 80, in: db), latest, tasks)
-        }
-        let start = self.calendar.startOfDay(for: now)
-        return (try StorageManager.fetchEvidenceCards(from: start, limit: 80, in: db), latest, tasks)
+        let cursor = try StorageManager.assistantState(StateKey.cardCursor, in: db).flatMap(Int64.init)
+        let start = cursor == nil ? self.calendar.startOfDay(for: now) : nil
+        let limit = 80
+        let page = try StorageManager.fetchEvidenceCards(afterId: cursor ?? 0, from: start, limit: limit, in: db)
+        // Advance by the raw ID-ordered page, not the number of unseen spans.
+        let next = page.count == limit ? (page.last?.id ?? latest) : max(cursor ?? 0, latest)
+        let legacy = try StorageManager.assistantState("legacy_card_cursor", in: db).flatMap(Int64.init) ?? 0
+        let unseen = try page.filter { try !StorageManager.alreadyScanned($0, legacyCursor: legacy, in: db) }
+        return (unseen, next, tasks)
       }
-      let newCursor = meetingsOnly ? nil : max(cards.map(\.id).max() ?? 0, cards.count < 80 ? cursor : 0)
+      let newCursor = meetingsOnly ? nil : cursor
       var outcome = TaskDiscoveryOutcome()
       if !cards.isEmpty || !meetings.isEmpty {
         let raw = try await model.generate(
@@ -186,6 +190,9 @@ final class TaskAssistantEngine: @unchecked Sendable {
       }
       try await database.write { db in
         if let newCursor, newCursor > 0 {
+          for card in cards {
+            try db.execute(sql: "INSERT OR IGNORE INTO task_scanned_cards VALUES (?)", arguments: [card.id])
+          }
           try StorageManager.setAssistantState(StateKey.cardCursor, "\(newCursor)", in: db)
         }
         if !meetingsOnly {

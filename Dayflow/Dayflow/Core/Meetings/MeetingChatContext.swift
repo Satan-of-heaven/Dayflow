@@ -268,7 +268,8 @@ enum MeetingChatContext {
 
     let picked = select(
       query: query,
-      meetings: MeetingAssembly.meetings(from: transcripts, records: records).map(digest),
+      meetings: MeetingAssembly.meetings(from: transcripts, records: records)
+        .filter(\.hasMeetingSpeech).map(digest),
       now: now)
     guard !picked.isEmpty else { return nil }
     let fresh = picked.filter { !alreadyShared.contains($0.id) }

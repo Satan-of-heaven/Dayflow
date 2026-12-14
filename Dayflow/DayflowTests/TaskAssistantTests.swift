@@ -359,6 +359,70 @@ final class TaskAssistantTests: XCTestCase {
     XCTAssertEqual(state.latestCardId, 2)
   }
 
+  func testRewriteRepairsBothEvidenceListsAndOnlyScansNewTime() async throws {
+    let queue = try database(cards: [(1, monday(9), monday(10), "Original")])
+    var item = task("item", "Send draft")
+    item.sourceActivityIds = [1]
+    item.completionActivityIds = [1]
+    try save([item], in: queue)
+    let stub = StubModel(["{}", "{}"])
+    let assistant = engine(queue, model: stub)
+    _ = await assistant.discover(now: monday(10))
+    try await queue.write { db in
+      try db.execute(sql: """
+        UPDATE timeline_cards SET is_deleted=1;
+        INSERT INTO timeline_cards(id,start_ts,end_ts,title)
+          SELECT 2,start_ts,end_ts,'Intermediate' FROM timeline_cards WHERE id=1;
+        UPDATE timeline_cards SET is_deleted=1;
+        INSERT INTO timeline_cards(id,start_ts,end_ts,title)
+          SELECT 3,start_ts,end_ts-1800,'First half' FROM timeline_cards WHERE id=1;
+        INSERT INTO timeline_cards(id,start_ts,end_ts,title)
+          SELECT 4,start_ts+1800,end_ts,'Second half' FROM timeline_cards WHERE id=1;
+        """)
+      XCTAssertEqual(try StorageManager.repairTaskEvidence(from: 0, to: Int.max, in: db), 1)
+      XCTAssertEqual(try StorageManager.repairTaskEvidence(from: 0, to: Int.max, in: db), 0)
+      let result = try StorageManager.fetchTask(id: "item", in: db)
+      XCTAssertEqual(result?.sourceActivityIds, [3, 4])
+      XCTAssertEqual(result?.completionActivityIds, [3, 4])
+      XCTAssertEqual(try StorageManager.remappedEvidence([1, 2, 3], in: db), [3, 4])
+    }
+    _ = await assistant.discover(now: monday(10, 5))
+    XCTAssertEqual(stub.prompts.count, 1)
+    try await queue.write { db in
+      try db.execute(sql: """
+        UPDATE timeline_cards SET is_deleted=1 WHERE id=4;
+        INSERT INTO timeline_cards(id,start_ts,end_ts,title)
+          SELECT 5,start_ts,end_ts+600,'Extended' FROM timeline_cards WHERE id=4;
+        """)
+    }
+    _ = await assistant.discover(now: monday(10, 15))
+    XCTAssertEqual(stub.prompts.count, 2)
+    XCTAssertTrue(stub.prompts.last?.contains("Extended") == true)
+  }
+
+  func testFullPageOfRewritesDoesNotSkipNextUnseenCard() async throws {
+    let queue = try database(cards: [(1, monday(9), monday(10), "Original")])
+    let stub = StubModel(["{}", "{}"])
+    let assistant = engine(queue, model: stub)
+    _ = await assistant.discover(now: monday(10))
+    try await queue.write { db in
+      try db.execute(sql: "UPDATE timeline_cards SET is_deleted=1")
+      for offset in 0..<81 {
+        try db.execute(sql: """
+          INSERT INTO timeline_cards(start_ts,end_ts,title)
+            SELECT start_ts+?,start_ts+?,'Subdivision' FROM timeline_cards WHERE id=1
+          """, arguments: [offset * 45, (offset + 1) * 45])
+      }
+    }
+    _ = await assistant.discover(now: monday(10, 5))
+    let state = try await assistant.triggerState(now: monday(10, 5))
+    XCTAssertEqual(state.cardCursor, 81)
+    XCTAssertEqual(stub.prompts.count, 1)
+    _ = await assistant.discover(now: monday(10, 10))
+    XCTAssertEqual(stub.prompts.count, 2)
+    XCTAssertTrue(stub.prompts.last?.contains("\"id\":82") == true)
+  }
+
   func testFinishedMeetingIsScannedOnce() async throws {
     let queue = try database()
     let meeting = TaskDiscoveryMeeting(

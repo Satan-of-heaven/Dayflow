@@ -11,6 +11,7 @@
 import AppKit
 import Combine
 import Foundation
+import GRDB
 import UniformTypeIdentifiers
 
 @MainActor
@@ -50,8 +51,13 @@ final class MeetingInsights: ObservableObject {
     } catch {
       recordingError = error.localizedDescription
     }
+    let completed = Set(transcripts.map(\.id))
+    let retryable = Set(recordings.filter { !completed.contains($0.id) }.map(\.meetingId))
     meetings = MeetingAssembly.meetings(
-      from: transcripts, records: store.records(), recordings: recordings)
+      from: transcripts, records: store.records(), recordings: recordings
+    ).filter {
+      $0.hasMeetingSpeech || (retryable.contains($0.id) && $0.endTs - $0.startTs >= MeetingSpeech.minimumDuration)
+    }
   }
 
   /// `reload()` with the disk reads off the main thread.
@@ -59,7 +65,7 @@ final class MeetingInsights: ObservableObject {
     let store = store
     meetings = await Task.detached(priority: .userInitiated) {
       MeetingAssembly.meetings(
-        from: store.transcripts(from: 0, to: Int.max), records: store.records())
+        from: store.transcripts(from: 0, to: Int.max), records: store.records()).filter(\.hasMeetingSpeech)
     }.value
   }
 
@@ -68,7 +74,7 @@ final class MeetingInsights: ObservableObject {
   /// Called by the capture controller once a meeting's last chunk is saved.
   func meetingDidEnd(id: UUID) {
     reload()
-    guard meeting(id: id) != nil else { return }
+    guard meeting(id: id)?.hasMeetingSpeech == true else { return }
     guard MeetingAudioPreferences.autoSummarize else {
       NotificationCenter.default.post(name: .meetingInsightsReady, object: nil, userInfo: ["meetingId": id])
       return
@@ -145,7 +151,7 @@ final class MeetingInsights: ObservableObject {
 
   private func update(_ id: UUID, _ change: (inout MeetingRecord) -> Void) {
     guard let index = meetings.firstIndex(where: { $0.id == id }) else { return }
-    var record = meetings[index].record
+    var record = store.record(id: id) ?? meetings[index].record
     change(&record)
     record.endTs = max(record.endTs, meetings[index].endTs)
     meetings[index].record = record
@@ -158,7 +164,7 @@ final class MeetingInsights: ObservableObject {
     guard let meeting = meeting(id: id), !summarizing.contains(id),
       !retranscribing.contains(id)
     else { return }
-    guard !meeting.lines.isEmpty || !meeting.record.notes.isEmpty else { return }
+    guard meeting.hasMeetingSpeech else { return }
     summarizing.insert(id)
     errors[id] = nil
     defer { summarizing.remove(id) }
@@ -186,7 +192,7 @@ final class MeetingInsights: ObservableObject {
         $0.summary = summary
         $0.templateId = templateId
         $0.summarizedAt = Date()
-        if let title { $0.title = title }
+        if let title, !$0.titleEditedByUser { $0.title = title }
       }
       if let updated = self.meeting(id: id) { link(updated) }
       AnalyticsService.shared.capture(
@@ -198,16 +204,64 @@ final class MeetingInsights: ObservableObject {
 
   // MARK: Timeline cards
 
+  func repairRecentLinks(in database: any DatabaseWriter, now: Date = Date()) {
+    let key = "meeting_task_links_v1"
+    let end = Int(now.timeIntervalSince1970)
+    let start = end - 7 * 86_400
+    do {
+      guard try database.read({ try StorageManager.assistantState(key, in: $0) }) == nil
+      else { return }
+      let count = try database.write {
+        try StorageManager.repairTaskEvidence(from: start, to: end, in: $0)
+      }
+      if count > 0 { NotificationCenter.default.post(name: .tasksUpdated, object: nil) }
+      let linked = try relink(from: start, to: end)
+      try database.write { try StorageManager.setAssistantState(key, "\(end)", in: $0) }
+      print("[MeetingInsights] Reconciled \(linked) meetings and repaired \(count) tasks")
+    } catch {
+      print("[MeetingInsights] Link repair failed; will retry at launch: \(error)")
+    }
+  }
+
+  @discardableResult
+  func relink(from start: Int, to end: Int) throws -> Int {
+    // Include neighbouring chunks so a rewrite inside a call doesn't unlink its other cards.
+    let margin = 86_400
+    let chunks = store.transcripts(from: start - margin, to: end + margin)
+    var count = 0
+    for var meeting in MeetingAssembly.meetings(from: chunks, records: [:]) {
+      guard meeting.startTs < end, meeting.endTs > start,
+        let record = store.record(id: meeting.id),
+        let summary = record.summary, !summary.isEmpty else { continue }
+      meeting.record = record
+      let block = meeting.hasMeetingSpeech
+        ? MeetingCardLink.block(title: meeting.displayTitle, summary: summary) : nil
+      if block == nil && record.linkedCardIds.isEmpty { continue }
+      try persistLinks(meeting, block: block)
+      count += 1
+    }
+    if count > 0 { NotificationCenter.default.post(name: .timelineCardUpdatedExternally, object: nil) }
+    return count
+  }
+
+  private func persistLinks(_ meeting: Meeting, block: String?) throws {
+    let linked = try updateCardLinks(meeting, block)
+    var record = meeting.record
+    record.linkedCardIds = linked
+    record.linkedText = linked.isEmpty ? nil : block
+    record.endTs = max(record.endTs, meeting.endTs)
+    if record != meeting.record { try store.writeRecord(record) }
+    if let index = meetings.firstIndex(where: { $0.id == meeting.id }) {
+      meetings[index].record = record
+    }
+  }
+
   /// Enriches overlapping cards without replacing their original or user-edited content.
   func link(_ meeting: Meeting) {
-    guard let summary = meeting.record.summary, !summary.isEmpty else { return }
+    guard meeting.hasMeetingSpeech, let summary = meeting.record.summary, !summary.isEmpty else { return }
     let block = MeetingCardLink.block(title: meeting.displayTitle, summary: summary)
     do {
-      let linked = try updateCardLinks(meeting, block)
-      update(meeting.id) {
-        $0.linkedCardIds = linked
-        $0.linkedText = linked.isEmpty ? nil : block
-      }
+      try persistLinks(meeting, block: block)
       errors[meeting.id] = nil
       NotificationCenter.default.post(name: .timelineCardUpdatedExternally, object: nil)
     } catch {

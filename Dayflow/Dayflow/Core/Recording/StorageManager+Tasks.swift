@@ -45,6 +45,13 @@ extension StorageManager {
         );
         """)
     }
+    migrator.registerMigration("trackScannedActivitiesV1") { db in
+      try db.execute(sql: """
+        CREATE TABLE task_scanned_cards (card_id INTEGER PRIMARY KEY);
+        INSERT INTO task_assistant_state(key, value)
+          SELECT 'legacy_card_cursor', value FROM task_assistant_state WHERE key = 'card_cursor';
+        """)
+    }
     return migrator
   }
 

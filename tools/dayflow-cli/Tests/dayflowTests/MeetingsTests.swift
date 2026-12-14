@@ -64,6 +64,17 @@ final class MeetingsTests: XCTestCase {
 
   private func meetings() -> [MeetingDigest] { MeetingFiles(rootURL: root).meetings() }
 
+  func testHidesAccidentsAndCleansOlderSpeech() throws {
+    try writeChunk(start: base, end: base + 7, source: nil, session: UUID(),
+      segments: [("me", base, "Testing audio.")])
+    try writeChunk(start: base, end: base + 90, source: nil, session: UUID(),
+      segments: [("me", base, "Thank you. Thank you.")])
+    try writeChunk(start: base, end: base + 60, source: nil, session: budgetId,
+      segments: [("me", base, "Thank you. Thank you. Review the totals.")])
+    XCTAssertEqual(meetings().map(\.id), [standupId, budgetId])
+    XCTAssertEqual(meetings().last?.lines.first?.text, "Review the totals.")
+  }
+
   func testAssemblesSessionsInSpokenOrderWithRecords() {
     let all = meetings()
     XCTAssertEqual(all.map(\.id), [standupId, budgetId])

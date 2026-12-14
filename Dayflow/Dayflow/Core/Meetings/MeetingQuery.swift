@@ -11,6 +11,25 @@
 
 import Foundation
 
+enum MeetingSpeech {
+  static let minimumDuration = 60
+
+  static func clean(_ text: String) -> String {
+    let phrase = #"(?:thank\s+you|thanks\s+for\s+watching|you)"#
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.rangeOfCharacter(from: .alphanumerics) == nil
+      || trimmed.range(of: #"(?i)^(?:\#(phrase)[.!?,…]*\s*)+$"#, options: .regularExpression) != nil
+    {
+      return ""
+    }
+    // Require a run at a sentence boundary; preserve a single courtesy in real speech.
+    return trimmed.replacingOccurrences(
+      of: #"(?i)(?:^|(?<=[.!?]))\s*(?:\#(phrase)[.!?,…]+\s*){2,}"#,
+      with: " ", options: .regularExpression
+    ).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+}
+
 /// The text of one meeting: what search and the bounded renderers read.
 struct MeetingDigest: Equatable, Sendable {
   struct Line: Equatable, Sendable {

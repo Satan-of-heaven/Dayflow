@@ -3,6 +3,20 @@ import XCTest
 @testable import Dayflow
 
 final class MeetingTranscriptTests: XCTestCase {
+  func testLegacySilenceRunsAndHighNoSpeechSegments() throws {
+    let data = Data("""
+      {"id":"\(UUID().uuidString)","startTs":0,"endTs":90,"segments":[
+        {"speaker":"me","start":0,"text":"Thank you. Thank you. Thank you. Review the draft."},
+        {"speaker":"others","start":10,"text":"Thanks for watching!"},
+        {"speaker":"me","start":12,"text":"you"},
+        {"speaker":"others","start":20,"text":"Thank you. Send the draft."}]}
+      """.utf8)
+    let transcript = try JSONDecoder().decode(MeetingTranscript.self, from: data)
+    XCTAssertEqual(transcript.segments.map(\.text), ["Review the draft.", "Thank you. Send the draft."])
+    let response = Data(#"{"segments":[{"no_speech_prob":0.99,"text":"Noise"},{"text":"Real speech"}]}"#.utf8)
+    XCTAssertEqual(try OpenAITranscriptionResponse.words(from: response).map(\.text), ["Real speech"])
+  }
+
   private func seg(_ speaker: MeetingSpeaker, _ start: TimeInterval, _ text: String)
     -> MeetingTranscriptSegment
   {

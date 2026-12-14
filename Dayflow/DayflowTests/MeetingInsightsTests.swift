@@ -348,6 +348,83 @@ final class MeetingInsightsTests: XCTestCase {
       from: store.transcripts(from: 0, to: 1000), records: store.records())[0]
   }
 
+  @MainActor
+  func testRelinkAfterLateCardAndRepeatedRewritePreservesEdits() throws {
+    let queue = try meetingDatabase()
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingTranscriptStore(rootURL: root)
+    let meeting = storedMeeting(in: store)
+    let insights = MeetingInsights(store: store, updateCardLinks: { meeting, block in
+      try queue.write { try StorageManager.updateMeetingCardLinks(meeting, block: block, in: $0) }
+    })
+    try queue.write { try $0.execute(sql: "UPDATE timeline_cards SET is_deleted = 1") }
+    try insights.relink(from: 200, to: 300)
+    XCTAssertEqual(store.record(id: meeting.id)?.linkedCardIds, [])
+    try queue.write { db in
+      try db.execute(sql: """
+        INSERT INTO timeline_cards VALUES (3,100,700,'Work',NULL,0,'Work · Sync','Notes')
+        """)
+    }
+    try insights.relink(from: 200, to: 300)
+    XCTAssertEqual(store.record(id: meeting.id)?.linkedCardIds, [3])
+    try queue.write { db in
+      XCTAssertEqual(try String.fetchOne(db, sql: "SELECT title FROM timeline_cards WHERE id=3"), "Work · Sync")
+      try db.execute(sql: """
+        UPDATE timeline_cards SET is_deleted=1 WHERE id=3;
+        INSERT INTO timeline_cards VALUES (4,100,700,'Work',NULL,0,'New','Notes');
+        """)
+    }
+    try insights.relink(from: 100, to: 700)
+    try queue.write { try $0.execute(sql: "UPDATE timeline_cards SET summary='Edited' WHERE id=4") }
+    try insights.relink(from: 100, to: 700)
+    XCTAssertEqual(store.record(id: meeting.id)?.linkedCardIds, [4])
+    try queue.read { db in
+      XCTAssertEqual(try String.fetchOne(db, sql: "SELECT title FROM timeline_cards WHERE id=4"), "New · Sync")
+      XCTAssertEqual(try String.fetchOne(db, sql: "SELECT summary FROM timeline_cards WHERE id=4"), "Edited")
+      XCTAssertEqual(try Int.fetchOne(db, sql: "SELECT count(*) FROM meeting_card_fields WHERE card_id=4"), 3)
+    }
+  }
+
+  @MainActor
+  func testStartupRepairRunsOnceAndRetriesAfterFailure() throws {
+    let queue = try meetingDatabase()
+    try StorageManager.taskMigrator().migrate(queue)
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingTranscriptStore(rootURL: root)
+    let meeting = storedMeeting(in: store)
+    var attempts = 0
+    let insights = MeetingInsights(store: store, updateCardLinks: { _, _ in
+      attempts += 1
+      if attempts == 1 { throw CocoaError(.fileWriteUnknown) }
+      return [78]
+    })
+    let now = Date(timeIntervalSince1970: 800)
+    for _ in 0..<3 { insights.repairRecentLinks(in: queue, now: now) }
+    XCTAssertEqual(attempts, 2)
+    XCTAssertEqual(store.record(id: meeting.id)?.linkedCardIds, [78])
+  }
+
+  @MainActor
+  func testShortAndSilentSessionsNeverEnterInsights() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = MeetingTranscriptStore(rootURL: root)
+    for (duration, text) in [(7, "Testing sound."), (60, "Thank you."), (60, "Send the proposal.")] {
+      let id = UUID()
+      try store.replaceTranscript(MeetingTranscript(
+        startTs: 100, endTs: 100 + duration, source: nil, segments: [seg(.me, 100, text)], sessionId: id))
+      store.save(MeetingRecord(id: id, summary: "Prior summary", endTs: 100 + duration))
+    }
+    let insights = MeetingInsights(store: store, updateCardLinks: { _, _ in [] })
+    insights.reload()
+    XCTAssertEqual(insights.meetings.map { $0.lines.first?.text }, ["Send the proposal."])
+    XCTAssertEqual(try insights.relink(from: 100, to: 200), 1)
+    XCTAssertEqual(store.timelineTranscripts(from: 100, to: 200).flatMap(\.segments).map(\.text),
+      ["Send the proposal."])
+  }
+
   func testCardTextCompareAndSwapHandlesNullAndRejectsStaleOrDeletedRows() throws {
     let queue = try meetingDatabase()
     try queue.write { db in

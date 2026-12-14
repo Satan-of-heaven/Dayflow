@@ -58,18 +58,21 @@ struct MeetingFiles {
       uniquingKeysWith: { first, _ in first })
 
     return Dictionary(grouping: transcripts) { $0.sessionId ?? $0.id }
-      .map { id, chunks in
+      .compactMap { id, chunks -> MeetingDigest? in
         let sorted = chunks.sorted { $0.startTs < $1.startTs }
         let startTs = sorted.first?.startTs ?? 0
+        let endTs = sorted.map(\.endTs).max() ?? startTs
+        let lines = Self.spokenOrder(sorted.flatMap(\.segments))
+        guard endTs - startTs >= MeetingSpeech.minimumDuration, !lines.isEmpty else { return nil }
         let source = sorted.compactMap(\.source).first
         let record = records[id]
         let title = (record?.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         return MeetingDigest(
-          id: id, startTs: startTs, endTs: max(sorted.map(\.endTs).max() ?? startTs, startTs),
+          id: id, startTs: startTs, endTs: endTs,
           source: source,
           title: !title.isEmpty ? title : source.map { "\($0) call" } ?? "Meeting",
           notes: record?.notes ?? "", summary: record?.summary ?? "",
-          lines: Self.spokenOrder(sorted.flatMap(\.segments)))
+          lines: lines)
       }
       .sorted { $0.startTs > $1.startTs }
   }
@@ -86,7 +89,7 @@ struct MeetingFiles {
     }
     var lines: [MeetingDigest.Line] = []
     for (_, segment) in ordered {
-      let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
+      let text = MeetingSpeech.clean(segment.text)
       guard !text.isEmpty else { continue }
       let speaker = segment.speaker == "me" ? "Me" : "Others"
       if let last = lines.last, last.speaker == speaker {

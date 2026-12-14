@@ -149,6 +149,7 @@ extension StorageManager {
         ])
       lastId = db.lastInsertedRowID
     }
+    if lastId != nil { reconcileLinks(from: startTs, to: endTs) }
     return lastId
   }
 
@@ -325,7 +326,14 @@ extension StorageManager {
                 SELECT title, summary, detailed_summary FROM timeline_cards
                 WHERE id = ? AND is_deleted = 0
             """, arguments: [cardId])
-      else { continue }
+      else {
+        try db.execute(
+          sql: """
+            DELETE FROM meeting_card_fields WHERE card_id = ?
+              AND EXISTS (SELECT 1 FROM timeline_cards WHERE id = ? AND is_deleted = 1)
+            """, arguments: [cardId, cardId])
+        continue
+      }
       let linking = block != nil && cardIds.contains(cardId)
       for column in ["title", "summary", "detailed_summary"] {
         let existing: String = row[column] ?? ""
@@ -359,9 +367,19 @@ extension StorageManager {
               title: meeting.displayTitle, summary: meeting.record.summary ?? "") : nil
         default: text = linking ? block : nil
         }
+        let separator = column == "detailed_summary" ? "\n\n" : " · "
+        // A generator may copy the previous enriched suffix into a fresh row.
+        if data == nil, let text {
+          if base == text {
+            // An identical original field does not belong to the meeting.
+            state.detached = true
+          } else if base.hasSuffix(separator + text) {
+            base.removeLast(separator.count + text.count)
+          }
+        }
         let value = state.update(
           existing: base, meetingId: meeting.id, text: text,
-          separator: column == "detailed_summary" ? "\n\n" : " · ")
+          separator: separator)
         if value != existing {
           guard
             try updateTimelineCardText(
@@ -1062,6 +1080,7 @@ extension StorageManager {
         cardId = db.lastInsertedRowID
       }
     }
+    if cardId != nil { reconcileLinks(from: startTs, to: endTs) }
     return (cardId, videoPaths)
   }
 
@@ -1091,30 +1110,16 @@ extension StorageManager {
     let encoder = JSONEncoder()
     var insertedIds: [Int64] = []
     var videoPaths: [String] = []
+    var affectedStart = fromTs
+    var affectedEnd = toTs
 
     try? timedWrite("replaceTimelineCardsInRange(\(newCards.count)_cards)") { db in
-      // First, fetch the video paths that will be soft-deleted
+      // Include the full spans of removed cards, even if the rewrite cuts through them.
       // Note: We exclude error cards (category='System') from other batches to preserve them
-      let videoRows = try Row.fetchAll(
-        db,
-        sql: """
-              SELECT video_summary_url FROM timeline_cards
-              WHERE ((start_ts < ? AND end_ts > ?)
-                 OR (start_ts >= ? AND start_ts < ?))
-                 AND video_summary_url IS NOT NULL
-                 AND is_deleted = 0
-                 AND (category != 'System' OR batch_id = ?)
-                 AND NOT (start_ts > ? AND COALESCE(batch_id, -1) IN (
-                   SELECT id FROM analysis_batches WHERE batch_start_ts > ?))
-          """, arguments: [toTs, fromTs, fromTs, toTs, batchId, keepAfterTs, keepAfterTs])
-
-      videoPaths = videoRows.compactMap { $0["video_summary_url"] as? String }
-
-      // Fetch the cards that will be deleted for debugging
       let cardsToDelete = try Row.fetchAll(
         db,
         sql: """
-              SELECT id, start, end, title FROM timeline_cards
+              SELECT video_summary_url, start_ts, end_ts FROM timeline_cards
               WHERE ((start_ts < ? AND end_ts > ?)
                  OR (start_ts >= ? AND start_ts < ?))
                  AND is_deleted = 0
@@ -1123,8 +1128,10 @@ extension StorageManager {
                    SELECT id FROM analysis_batches WHERE batch_start_ts > ?))
           """, arguments: [toTs, fromTs, fromTs, toTs, batchId, keepAfterTs, keepAfterTs])
 
-      for _ in cardsToDelete {
-        // Cards being deleted - no-op needed, just iterating to trigger side effects
+      videoPaths = cardsToDelete.compactMap { $0["video_summary_url"] as? String }
+      for row in cardsToDelete {
+        affectedStart = min(affectedStart, row["start_ts"] ?? fromTs)
+        affectedEnd = max(affectedEnd, row["end_ts"] ?? toTs)
       }
 
       // Soft delete existing cards in the range using timestamp columns
@@ -1215,12 +1222,31 @@ extension StorageManager {
         // Capture the ID of the inserted card
         let insertedId = db.lastInsertedRowID
         insertedIds.append(insertedId)
+        affectedStart = min(affectedStart, startTs)
+        affectedEnd = max(affectedEnd, endTs)
       }
     }
 
+    if !insertedIds.isEmpty { reconcileLinks(from: affectedStart, to: affectedEnd) }
     return (insertedIds, videoPaths)
   }
 
-  // Note: Transcript storage methods removed in favor of Observations table
+  private func reconcileLinks(from start: Int, to end: Int) {
+    do {
+      let changed = try timedWrite("repairTaskEvidence") {
+        try Self.repairTaskEvidence(from: start, to: end, in: $0)
+      }
+      if changed > 0 {
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .tasksUpdated, object: nil) }
+      }
+    } catch {
+      print("[StorageManager] Task evidence repair failed: \(error)")
+    }
+    guard ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil else { return }
+    Task { @MainActor in
+      do { try MeetingInsights.shared.relink(from: start, to: end) }
+      catch { print("[StorageManager] Meeting relink failed: \(error)") }
+    }
+  }
 
 }

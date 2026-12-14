@@ -62,6 +62,8 @@ and detailed decisions/action items used by Daily Brief. Re-summarizing replaces
 meeting's contribution; deleting it removes that contribution. Original card text is retained.
 If you edit or regenerate a field's meeting-generated portion, that field becomes user-owned
 and subsequent meeting updates or deletion leave it untouched.
+When analysis replaces a card, Dayflow links the summary and task evidence to overlapping
+live cards. The first launch after this update also repairs links from the last seven days.
 
 <p align="center">
   <img src="docs/images/daily.png" alt="Dayflow daily workflow and standup view" width="900">
@@ -132,6 +134,11 @@ Meeting capture is optional and off by default. Enable it in **Settings >
 Recording & Privacy** to record separate compressed microphone and system
 audio tracks, transcribe calls, add notes, and generate meeting summaries
 with Dayflow's configured AI provider.
+
+Sessions shorter than a minute and completed transcripts with no speech left after
+silence filtering are hidden from Meetings and meeting search, and skipped by summaries
+and task discovery. This does not change audio retention. Longer recordings whose
+transcription failed remain available for retry.
 
 **Keep meeting recordings** is on by default. Recordings are stored on this
 Mac under `~/Library/Application Support/Dayflow/meetings/audio/<meetingId>/`

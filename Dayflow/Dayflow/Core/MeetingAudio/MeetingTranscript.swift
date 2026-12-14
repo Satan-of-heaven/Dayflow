@@ -54,7 +54,22 @@ struct MeetingTranscript: Codable, Equatable, Identifiable, Sendable {
     self.startTs = startTs
     self.endTs = max(endTs, startTs)
     self.source = source
-    self.segments = segments
+    self.segments = segments.compactMap { segment in
+      let text = MeetingSpeech.clean(segment.text)
+      guard !text.isEmpty else { return nil }
+      return MeetingTranscriptSegment(speaker: segment.speaker, start: segment.start, text: text)
+    }
+  }
+
+  init(from decoder: Decoder) throws {
+    let values = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      id: try values.decode(UUID.self, forKey: .id),
+      startTs: try values.decode(Int.self, forKey: .startTs),
+      endTs: try values.decode(Int.self, forKey: .endTs),
+      source: try values.decodeIfPresent(String.self, forKey: .source),
+      segments: try values.decode([MeetingTranscriptSegment].self, forKey: .segments),
+      sessionId: try values.decodeIfPresent(UUID.self, forKey: .sessionId))
   }
 }
 
@@ -255,7 +270,7 @@ enum MeetingTranscriptPrompt {
   /// Reads the store. Used by the one-step providers' prompt builders.
   static func section(windowStart: Int, windowEnd: Int) -> String {
     guard MeetingAudioPreferences.isEnabled else { return "" }
-    let transcripts = MeetingTranscriptStore.shared.transcripts(
+    let transcripts = MeetingTranscriptStore.shared.timelineTranscripts(
       from: windowStart, to: windowEnd)
     return section(transcripts: transcripts, windowStart: windowStart, windowEnd: windowEnd)
   }

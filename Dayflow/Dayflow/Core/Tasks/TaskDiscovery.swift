@@ -399,7 +399,7 @@ enum TaskDiscovery {
     for create in plan.creates {
       var arguments: [String: Any] = [
         "title": create.title, "notes": create.notes, "status": create.status.rawValue,
-        "priority": create.priority, "source_activity_ids": create.activityIds,
+        "priority": create.priority, "source_activity_ids": try StorageManager.remappedEvidence(create.activityIds, in: db),
         "source_meeting_ids": create.meetingIds,
       ]
       if let quote = create.quote { arguments["source_quote"] = quote }
@@ -418,7 +418,7 @@ enum TaskDiscovery {
       guard let task = try StorageManager.fetchTask(id: merge.taskId, in: db) else { continue }
       var arguments: [String: Any] = [
         "id": task.id,
-        "source_activity_ids": task.sourceActivityIds + merge.activityIds.filter { !task.sourceActivityIds.contains($0) },
+        "source_activity_ids": try StorageManager.remappedEvidence(task.sourceActivityIds + merge.activityIds, in: db),
         "source_meeting_ids": task.sourceMeetingIds + merge.meetingIds.filter { !task.sourceMeetingIds.contains($0) },
       ]
       if let note = merge.note {
@@ -430,13 +430,13 @@ enum TaskDiscovery {
       var arguments: [String: Any] = ["id": change.taskId, "status": change.status.rawValue]
       if !change.activityIds.isEmpty, let task = try StorageManager.fetchTask(id: change.taskId, in: db) {
         arguments["source_activity_ids"] =
-          task.sourceActivityIds + change.activityIds.filter { !task.sourceActivityIds.contains($0) }
+          try StorageManager.remappedEvidence(task.sourceActivityIds + change.activityIds, in: db)
       }
       if run("task_move", arguments) != nil { outcome.moved += 1 }
     }
     for completion in plan.completes {
       if run("task_complete", [
-        "id": completion.taskId, "completion_activity_ids": completion.activityIds,
+        "id": completion.taskId, "completion_activity_ids": try StorageManager.remappedEvidence(completion.activityIds, in: db),
         "completion_reason": completion.reason,
       ]) != nil { outcome.completed += 1 }
     }

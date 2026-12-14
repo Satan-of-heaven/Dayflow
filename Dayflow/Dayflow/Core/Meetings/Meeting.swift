@@ -62,6 +62,9 @@ struct Meeting: Identifiable, Equatable, Sendable {
 
   var startDate: Date { Date(timeIntervalSince1970: TimeInterval(startTs)) }
   var endDate: Date { Date(timeIntervalSince1970: TimeInterval(endTs)) }
+  var hasMeetingSpeech: Bool {
+    endTs - startTs >= MeetingSpeech.minimumDuration && !lines.isEmpty
+  }
 
   var displayTitle: String {
     let title = record.title.trimmingCharacters(in: .whitespacesAndNewlines)

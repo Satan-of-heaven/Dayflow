@@ -197,6 +197,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     DailyRecapScheduler.shared.start()
 
     // In-app task discovery, planning and morning/evening check-ins
+    if ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil {
+      MeetingInsights.shared.repairRecentLinks(in: StorageManager.shared.db)
+    }
     TaskAssistant.shared.start()
 
     // Flow desktop overlay (creature toasts/nudges) tracks the session mirror

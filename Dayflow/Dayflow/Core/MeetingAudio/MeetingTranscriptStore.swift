@@ -42,15 +42,10 @@ final class MeetingTranscriptStore: @unchecked Sendable {
   func replaceTranscript(_ transcript: MeetingTranscript) throws {
     try queue.sync {
       let url = fileURL(for: transcript)
-      if transcript.segments.isEmpty {
-        if FileManager.default.fileExists(atPath: url.path) {
-          try FileManager.default.removeItem(at: url)
-        }
-      } else {
-        try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
-        try JSONEncoder().encode(transcript).write(
-          to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      }
+      // A completed silent chunk is distinct from a failed transcription awaiting retry.
+      try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
+      try JSONEncoder().encode(transcript).write(
+        to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
   }
 
@@ -64,6 +59,21 @@ final class MeetingTranscriptStore: @unchecked Sendable {
         return try? JSONDecoder().decode(MeetingTranscript.self, from: data)
       }
       .sorted { $0.startTs < $1.startTs }
+    }
+  }
+
+  /// Check the session, not the length of its final chunk, before sending speech to a model.
+  func timelineTranscripts(from start: Int, to end: Int) -> [MeetingTranscript] {
+    let margin = MeetingSpeech.minimumDuration
+    let chunks = transcripts(from: max(start, 0) - margin, to: min(end, Int.max - margin) + margin)
+    let sessions = Dictionary(grouping: chunks) { $0.sessionId ?? $0.id }
+    let eligible = Set(sessions.compactMap { id, group -> UUID? in
+      guard let first = group.first, let last = group.map(\.endTs).max(),
+        last - first.startTs >= margin else { return nil }
+      return id
+    })
+    return chunks.filter {
+      $0.startTs < end && $0.endTs > start && eligible.contains($0.sessionId ?? $0.id)
     }
   }
 
@@ -87,14 +97,15 @@ final class MeetingTranscriptStore: @unchecked Sendable {
   }
 
   func save(_ record: MeetingRecord) {
-    queue.sync {
-      do {
-        try FileManager.default.createDirectory(at: recordsURL, withIntermediateDirectories: true)
-        let data = try JSONEncoder().encode(record)
-        try data.write(to: recordURL(id: record.id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-      } catch {
-        print("⚠️ [MeetingTranscriptStore] Could not save meeting: \(error)")
-      }
+    do { try writeRecord(record) }
+    catch { print("⚠️ [MeetingTranscriptStore] Could not save meeting: \(error)") }
+  }
+
+  func writeRecord(_ record: MeetingRecord) throws {
+    try queue.sync {
+      try FileManager.default.createDirectory(at: recordsURL, withIntermediateDirectories: true)
+      let data = try JSONEncoder().encode(record)
+      try data.write(to: recordURL(id: record.id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
   }
 

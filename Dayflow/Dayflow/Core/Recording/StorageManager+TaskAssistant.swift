@@ -15,6 +15,72 @@ struct TaskEvidenceCard: Equatable, Sendable {
 }
 
 extension StorageManager {
+  static func remappedEvidence(_ ids: [Int64], in db: Database) throws -> [Int64] {
+    var seen = Set<Int64>()
+    var result: [Int64] = []
+    for id in ids {
+      let replacements = try Int64.fetchAll(
+        db, sql: """
+          SELECT live.id FROM timeline_cards old JOIN timeline_cards live
+            ON live.start_ts < old.end_ts AND live.end_ts > old.start_ts
+          WHERE old.id = ? AND old.is_deleted = 1 AND live.is_deleted = 0
+            AND live.category != 'System' AND live.end_ts > live.start_ts
+          ORDER BY live.start_ts, live.id
+          """, arguments: [id])
+      // Keep the anchor if reprocessing hasn't produced a replacement yet.
+      for candidate in replacements.isEmpty ? [id] : replacements where seen.insert(candidate).inserted {
+        result.append(candidate)
+      }
+    }
+    return result
+  }
+
+  @discardableResult
+  static func repairTaskEvidence(from start: Int, to end: Int, in db: Database) throws -> Int {
+    let rows = try String.fetchAll(db, sql: """
+      SELECT payload FROM tasks WHERE EXISTS (
+        SELECT 1 FROM json_each(tasks.payload, '$.sourceActivityIds') evidence
+        JOIN timeline_cards old ON old.id = evidence.value
+        WHERE old.is_deleted = 1 AND old.start_ts < ? AND old.end_ts > ?
+        UNION ALL
+        SELECT 1 FROM json_each(tasks.payload, '$.completionActivityIds') evidence
+        JOIN timeline_cards old ON old.id = evidence.value
+        WHERE old.is_deleted = 1 AND old.start_ts < ? AND old.end_ts > ?
+      )
+      """, arguments: [end, start, end, start])
+    var changed = 0
+    for payload in rows {
+      var task = try DayflowTask.decoder().decode(DayflowTask.self, from: Data(payload.utf8))
+      let sources = try remappedEvidence(task.sourceActivityIds, in: db)
+      let completions = try remappedEvidence(task.completionActivityIds, in: db)
+      guard sources != task.sourceActivityIds || completions != task.completionActivityIds else { continue }
+      task.sourceActivityIds = sources
+      task.completionActivityIds = completions
+      try saveTask(task, in: db)
+      changed += 1
+    }
+    return changed
+  }
+
+  /// Only suppress a rewrite if scanned predecessors cover its entire span, without gaps.
+  static func alreadyScanned(_ card: TaskEvidenceCard, legacyCursor: Int64, in db: Database) throws -> Bool {
+    var covered = Int(card.start.timeIntervalSince1970)
+    let end = Int(card.end.timeIntervalSince1970)
+    let spans = try Row.fetchAll(db, sql: """
+      SELECT start_ts, end_ts FROM timeline_cards
+      WHERE is_deleted = 1 AND category != 'System'
+        AND (id <= ? OR id IN (SELECT card_id FROM task_scanned_cards))
+        AND start_ts < ? AND end_ts > ?
+      ORDER BY start_ts
+      """, arguments: [legacyCursor, end, covered])
+    for span in spans {
+      guard (span["start_ts"] as Int) <= covered else { break }
+      covered = max(covered, span["end_ts"])
+      if covered >= end { return true }
+    }
+    return false
+  }
+
   static func fetchEvidenceCards(
     afterId: Int64? = nil, from: Date? = nil, to: Date? = nil, limit: Int = 200, in db: Database
   ) throws -> [TaskEvidenceCard] {
